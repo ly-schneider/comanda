@@ -51,8 +51,6 @@ import org.json.JSONArray
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 
-private val receiptMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-
 /** Branding supplied by the web POS in the print payload. All fields optional/nullable. */
 private data class ReceiptBranding(
     val displayName: String?,
@@ -162,6 +160,7 @@ class WebPosActivity : ComponentActivity() {
         private const val ESC_POS_MAX_IMAGE_ROWS = 255
     }
 
+    private val receiptMedium: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     private lateinit var webView: WebView
     private var allowedHost: String? = null
     private var pendingPayment: PendingPayment? = null
