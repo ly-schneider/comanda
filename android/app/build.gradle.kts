@@ -64,7 +64,11 @@ plugins {
 
 android {
     namespace = "ch.leys.comanda"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         // From the tenant's immutable android_package_id — Android keys an install
@@ -299,5 +303,5 @@ dependencies {
 
     // Compile-only annotations used by transitive libraries to satisfy R8 analysis
     // Align with dependency constraints resolved for runtime classpath
-    compileOnly("com.google.errorprone:error_prone_annotations:2.52.0")
+    compileOnly("com.google.errorprone:error_prone_annotations:2.53.0")
 }
