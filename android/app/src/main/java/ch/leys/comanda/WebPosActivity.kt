@@ -32,6 +32,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Typeface
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -49,6 +50,8 @@ import java.util.UUID
 import org.json.JSONArray
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
+
+private val receiptMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
 /** Branding supplied by the web POS in the print payload. All fields optional/nullable. */
 private data class ReceiptBranding(
@@ -156,6 +159,7 @@ class WebPosActivity : ComponentActivity() {
         private const val REQ_LOGIN = 1001
         private const val REQ_CHECKOUT = 1002
         private const val REQ_CAMERA = 3001
+        private const val ESC_POS_MAX_IMAGE_ROWS = 255
     }
 
     private lateinit var webView: WebView
@@ -919,8 +923,18 @@ class WebPosActivity : ComponentActivity() {
             val obj = try { JSONObject(content) } catch (_: Exception) { JSONObject() }
             val branding = parseBranding(obj)
             val bmp = renderReceiptBitmap(obj, branding)
-            val imgHex = com.dantsu.escposprinter.textparser.PrinterTextParserImg.bitmapToHexadecimalString(printer, bmp)
-            printer.printFormattedText("[C]<img>$imgHex</img>\n")
+            // DantSu caps an <img> at 256 rows; taller images print as garbage text on some printers.
+            val formatted = StringBuilder()
+            var top = 0
+            while (top < bmp.height) {
+                val rows = minOf(ESC_POS_MAX_IMAGE_ROWS, bmp.height - top)
+                val strip = Bitmap.createBitmap(bmp, 0, top, bmp.width, rows)
+                formatted.append("[C]<img>")
+                    .append(com.dantsu.escposprinter.textparser.PrinterTextParserImg.bitmapToHexadecimalString(printer, strip))
+                    .append("</img>\n")
+                top += rows
+            }
+            printer.printFormattedText(formatted.toString())
             try { connection.disconnect() } catch (_: Throwable) {}
             true
         } catch (e: Exception) {
@@ -1122,9 +1136,9 @@ class WebPosActivity : ComponentActivity() {
 
         // No anti-aliasing: thermal printers are 1-bit, and AA grey edges get thresholded
         // away, breaking up thin strokes. Aliased text prints solid like the QR.
-        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 34f; isFakeBoldText = true }
+        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 34f; typeface = receiptMedium }
         val itemPaint = Paint().apply { color = Color.BLACK; textSize = 22f }
-        val totalPaint = Paint().apply { color = Color.BLACK; textSize = 26f; isFakeBoldText = true }
+        val totalPaint = Paint().apply { color = Color.BLACK; textSize = 26f; typeface = receiptMedium }
         val small = Paint().apply { color = Color.BLACK; textSize = 18f }
 
         val currency = branding.currency ?: obj.optString("currency", "CHF")
@@ -1185,9 +1199,9 @@ class WebPosActivity : ComponentActivity() {
         val bottomPad = 4
         val qrSize = 288
 
-        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 34f; isFakeBoldText = true }
+        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 34f; typeface = receiptMedium }
         val itemPaint = Paint().apply { color = Color.BLACK; textSize = 22f }
-        val totalPaint = Paint().apply { color = Color.BLACK; textSize = 26f; isFakeBoldText = true }
+        val totalPaint = Paint().apply { color = Color.BLACK; textSize = 26f; typeface = receiptMedium }
         val small = Paint().apply { color = Color.BLACK; textSize = 18f }
 
         val kind = receiptKind(obj)
