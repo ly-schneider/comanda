@@ -64,7 +64,11 @@ plugins {
 
 android {
     namespace = "ch.leys.comanda"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         // From the tenant's immutable android_package_id — Android keys an install
