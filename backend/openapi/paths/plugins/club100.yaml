@@ -1,115 +1,101 @@
-people:
-  get:
+redeemable:
+  post:
     tags: [Plugins]
-    summary: List 100 Club members
-    description: Returns all 100 Club members from Elvanto with their redemption status.
-    operationId: club100ListPeople
+    summary: Check a 100 Club card
+    description: >-
+      Asks the club's system which products of the basket are free for the
+      member whose QR code was scanned. Books nothing. A `409` carries the
+      club's reason in `code` (`member_not_found`, `member_inactive`,
+      `not_redeemable`); a `503` means the club didn't answer and the member
+      pays normally.
+    operationId: club100CheckRedeemable
     security:
       - deviceAuth: []
-    responses:
-      "200":
-        description: List of 100 Club members
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/plugins/club100.yaml#/Club100PersonList"
-      "500":
-        description: Server error
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/common.yaml#/Error"
-
-remaining:
-  parameters:
-    - name: elvantoPersonId
-      in: path
-      required: true
-      schema:
-        type: string
-  get:
-    tags: [Plugins]
-    summary: Get remaining redemptions
-    description: Returns the remaining free redemptions for a specific 100 Club member.
-    operationId: club100GetRemaining
-    security:
-      - deviceAuth: []
-    responses:
-      "200":
-        description: Remaining redemptions
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/plugins/club100.yaml#/Club100Remaining"
-      "500":
-        description: Server error
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/common.yaml#/Error"
-
-settings:
-  get:
-    tags: [Plugins]
-    summary: Get 100 Club settings
-    description: Returns the tenant's free products and daily redemption cap.
-    operationId: club100GetSettings
-    security:
-      - sessionAuth: []
-    responses:
-      "200":
-        description: 100 Club settings
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/plugins/club100.yaml#/Club100Settings"
-      "401":
-        description: Authentication required
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/common.yaml#/Error"
-      "403":
-        description: Insufficient tier
-        content:
-          application/json:
-            schema:
-              $ref: "../../schemas/common.yaml#/Error"
-  put:
-    tags: [Plugins]
-    summary: Update 100 Club settings
-    description: Sets the free products and/or daily redemption cap.
-    operationId: club100UpdateSettings
-    security:
-      - sessionAuth: []
     requestBody:
       required: true
       content:
         application/json:
           schema:
-            $ref: "../../schemas/plugins/club100.yaml#/Club100SettingsUpdate"
+            $ref: "../../schemas/plugins/club100.yaml#/Club100RedeemableRequest"
     responses:
       "200":
-        description: Updated settings
+        description: The member is valid and these products are free.
         content:
           application/json:
             schema:
-              $ref: "../../schemas/plugins/club100.yaml#/Club100Settings"
+              $ref: "../../schemas/plugins/club100.yaml#/Club100Redeemable"
       "400":
-        description: Invalid body
+        description: The body is missing a field or has a wrong type.
         content:
           application/json:
             schema:
               $ref: "../../schemas/common.yaml#/Error"
-      "401":
-        description: Authentication required
+      "409":
+        description: The club declined. `code` is `member_not_found`, `member_inactive` or `not_redeemable`.
         content:
           application/json:
             schema:
               $ref: "../../schemas/common.yaml#/Error"
-      "403":
-        description: Insufficient tier
+      "503":
+        description: The club's system didn't answer or isn't configured. The member pays normally.
         content:
           application/json:
             schema:
               $ref: "../../schemas/common.yaml#/Error"
+
+booking:
+  parameters:
+    - name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+  post:
+    tags: [Plugins]
+    summary: Book a 100 Club redemption for a till order
+    description: >-
+      Books the free products with the club's system for a pending till order,
+      before any money is taken. The payment then carries the plugin. Booking
+      the same order again returns its booking. If the order is never paid, the
+      club gets its credit back in the background.
+    operationId: club100BookOrder
+    security:
+      - deviceAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../../schemas/plugins/club100.yaml#/Club100BookingRequest"
+    responses:
+      "201":
+        description: Booked.
+        content:
+          application/json:
+            schema:
+              $ref: "../../schemas/plugins/club100.yaml#/Club100Booking"
+      "400":
+        description: The body is missing a field or has a wrong type.
+        content:
+          application/json:
+            schema:
+              $ref: "../../schemas/common.yaml#/Error"
+      "409":
+        description: The club declined. `code` is `member_not_found`, `member_inactive` or `not_redeemable`.
+        content:
+          application/json:
+            schema:
+              $ref: "../../schemas/common.yaml#/Error"
+      "422":
+        description: The order can't be booked (not a pending till order, or it holds fewer units).
+        content:
+          application/json:
+            schema:
+              $ref: "../../schemas/common.yaml#/Error"
+      "503":
+        description: The club's system didn't answer or isn't configured. The member pays normally.
+        content:
+          application/json:
+            schema:
+              $ref: "../../schemas/common.yaml#/Error"
+

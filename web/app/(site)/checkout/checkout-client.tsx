@@ -12,7 +12,8 @@ import { useBestBundleSuggestion } from "@/components/cart/use-best-bundle-sugge
 import { Button } from "@/components/ui/button"
 import { useCart } from "@/contexts/cart-context"
 import { buildSoldOutMap, soldOutErrorForItem, type SoldOutMap, takeSoldOut } from "@/lib/checkout-sold-out"
-import { cartDepositCents } from "@/lib/utils"
+import { type ActiveCoupon, couponDiscountCents, loadCoupon } from "@/lib/coupon-storage"
+import { cartDepositCents, formatChf } from "@/lib/utils"
 import { CartItem } from "@/types/cart"
 
 export default function CheckoutClient() {
@@ -21,6 +22,13 @@ export default function CheckoutClient() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [soldOut, setSoldOut] = useState<SoldOutMap>(new Map())
+  const [coupon, setCoupon] = useState<ActiveCoupon | null>(null)
+
+  useEffect(() => {
+    setCoupon(loadCoupon())
+  }, [])
+
+  const couponCents = couponDiscountCents(cart.items, coupon)
   const router = useRouter()
 
   // Picked up when the payment step bounces back here after a sold-out result.
@@ -155,10 +163,15 @@ export default function CheckoutClient() {
       <div ref={footerRef} className="bg-background fixed right-0 bottom-0 left-0 z-50 p-4">
         <div className="mx-auto flex max-w-xl flex-col gap-3">
           {cart.items.length > 0 && error && <p className="text-sm text-red-600">{error}</p>}
+          {coupon && couponCents > 0 && (
+            <p className="text-sm text-green-700">
+              Gutschein «{coupon.label}»: −{formatChf(couponCents)}
+            </p>
+          )}
           {cart.items.length > 0 && (
             <div className="py-2">
               <CartTotalSummary
-                productCents={cart.totalCents}
+                productCents={cart.totalCents - couponCents}
                 depositCents={cartDepositCents(cart.items)}
                 itemCount={cart.items.length}
               />
@@ -187,7 +200,11 @@ export default function CheckoutClient() {
                 onClick={handlePay}
                 disabled={loading}
               >
-                {loading ? "Weiterleiten…" : "Mit TWINT bezahlen"}
+                {loading
+                  ? "Weiterleiten…"
+                  : cart.totalCents - couponCents + cartDepositCents(cart.items) === 0
+                    ? "Weiter"
+                    : "Mit TWINT bezahlen"}
               </Button>
             </div>
           ) : (

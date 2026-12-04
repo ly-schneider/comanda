@@ -107,6 +107,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
   // tendered or discarded). The SSE decrement from that hold would otherwise flag
   // the cashier's own basket as sold out.
   const [checkoutInFlight, setCheckoutInFlight] = useState(false)
+  const [checkoutOrderId, setCheckoutOrderId] = useState<string | undefined>(undefined)
 
   const getMaxQuantity = useCallback(
     (item: CartItem): number | null => {
@@ -294,6 +295,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
       setEditingItem(null)
       setPluginDiscount(null)
       setCheckoutInFlight(false)
+      setCheckoutOrderId(undefined)
     }
     window.addEventListener("pos:lock", onLock)
     return () => window.removeEventListener("pos:lock", onLock)
@@ -480,6 +482,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
     const o = checkoutOrderRef.current
     checkoutOrderRef.current = null
     setCheckoutInFlight(false)
+    setCheckoutOrderId(undefined)
     return o ?? undefined
   }, [])
 
@@ -488,6 +491,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
     const o = checkoutOrderRef.current
     checkoutOrderRef.current = null
     setCheckoutInFlight(false)
+    setCheckoutOrderId(undefined)
     if (o) void discardOrder(o.serverId)
   }, [discardOrder])
 
@@ -840,6 +844,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
       idempotencyKey: result.idempotencyKey,
     }
     setCheckoutInFlight(true)
+    setCheckoutOrderId(result.serverId)
     setTender(null)
     setReceived("")
     setShowCheckout(true)
@@ -1507,6 +1512,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
         }}
         onSelect={handleGratisTypeSelect}
         cartItems={cart.items}
+        orderId={checkoutOrderId}
         onApplyDiscount={handlePluginDiscount}
       />
     </>

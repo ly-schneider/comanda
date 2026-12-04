@@ -1,74 +1,54 @@
 import type { CartItem } from "@/types/cart"
+import type { Club100ProductQuantity } from "./api"
 
 export interface Club100DiscountItem {
   cartItemId: string
   productId: string
   productName: string
-  quantity: number
   discountedQuantity: number
   unitPriceCents: number
 }
 
-export interface Club100Member {
-  id: string
-  firstName: string
-  lastName: string
-  remaining: number
-  max: number
-}
-
 export interface Club100Discount {
-  person: Club100Member
-  discountedItems: Club100DiscountItem[]
+  items: Club100DiscountItem[]
   totalDiscountCents: number
-  freeProductIds: string[]
 }
 
-export function computeClub100Discount(
-  person: Club100Member,
-  cartItems: CartItem[],
-  freeProductIds: string[]
-): Club100Discount | null {
-  if (freeProductIds.length === 0 || person.remaining <= 0) {
-    return null
-  }
-
-  const discountedItems: Club100DiscountItem[] = []
-  let remainingRedemptions = person.remaining
-  let totalDiscountCents = 0
-
+// The basket as the club expects it: each product once, all variants added up.
+export function club100Basket(cartItems: CartItem[]): Club100ProductQuantity[] {
+  const byProduct = new Map<string, Club100ProductQuantity>()
   for (const item of cartItems) {
-    if (remainingRedemptions <= 0) break
-    if (!freeProductIds.includes(item.product.id)) continue
-
-    const discountedQuantity = Math.min(item.quantity, remainingRedemptions)
-    remainingRedemptions -= discountedQuantity
-    totalDiscountCents += discountedQuantity * item.totalPriceCents
-
-    discountedItems.push({
-      cartItemId: item.id,
-      productId: item.product.id,
-      productName: item.product.name,
-      quantity: item.quantity,
-      discountedQuantity,
-      unitPriceCents: item.totalPriceCents,
-    })
+    const current = byProduct.get(item.product.id)
+    if (current) current.quantity += item.quantity
+    else
+      byProduct.set(item.product.id, { productId: item.product.id, name: item.product.name, quantity: item.quantity })
   }
+  return Array.from(byProduct.values())
+}
 
-  if (discountedItems.length === 0) {
-    return null
+// The club names products and quantities; the till makes the dearest units of
+// each product free, the way the backend books them.
+export function computeClub100Discount(cartItems: CartItem[], free: Club100ProductQuantity[]): Club100Discount | null {
+  const items: Club100DiscountItem[] = []
+  let totalDiscountCents = 0
+  for (const { productId, quantity } of free) {
+    let left = quantity
+    const lines = cartItems
+      .filter((item) => item.product.id === productId)
+      .sort((a, b) => b.totalPriceCents - a.totalPriceCents)
+    for (const item of lines) {
+      if (left <= 0) break
+      const discountedQuantity = Math.min(item.quantity, left)
+      left -= discountedQuantity
+      totalDiscountCents += discountedQuantity * item.totalPriceCents
+      items.push({
+        cartItemId: item.id,
+        productId,
+        productName: item.product.name,
+        discountedQuantity,
+        unitPriceCents: item.totalPriceCents,
+      })
+    }
   }
-
-  return {
-    person: {
-      id: person.id,
-      firstName: person.firstName,
-      lastName: person.lastName,
-      remaining: person.remaining,
-      max: person.max,
-    },
-    discountedItems,
-    totalDiscountCents,
-    freeProductIds,
-  }
+  return items.length > 0 ? { items, totalDiscountCents } : null
 }

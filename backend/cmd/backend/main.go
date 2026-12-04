@@ -75,6 +75,7 @@ func main() {
 			app.StartIngressReconciler,
 			app.StartInventoryListener,
 			app.StartPendingOrderSweeper,
+			app.StartCouponSweeper,
 			app.StartPaymentReconciler,
 			app.StartHTTPServer,
 		),

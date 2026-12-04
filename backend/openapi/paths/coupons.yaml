@@ -1,0 +1,126 @@
+collection:
+  post:
+    tags: [Coupons]
+    summary: Create a coupon
+    description: >-
+      Creates a coupon for products that are free in one shop order and returns
+      the link that opens the shop with them in the basket. Called by a plugin's
+      system with the key Comanda created for it. The same `reference` twice
+      returns the first coupon (`200`); with a different body it is a
+      `409 reference_conflict`. A coupon holds at most 10 units, and each
+      product must be one the shop sells right now (`409 product_unavailable`).
+    operationId: createCoupon
+    security:
+      - couponKey: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/coupons.yaml#/CouponCreate"
+    responses:
+      "201":
+        description: Created.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/coupons.yaml#/Coupon"
+      "200":
+        description: A coupon with this reference already exists.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/coupons.yaml#/Coupon"
+      "400":
+        description: The body is missing a field, has a wrong type, or asks for more than 10 units.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+      "401":
+        description: Missing or wrong key.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+      "409":
+        description: A product can't be sold right now, or the reference was used with a different body.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+  get:
+    tags: [Coupons]
+    summary: List coupons
+    operationId: listCoupons
+    security:
+      - sessionAuth: []
+    responses:
+      "200":
+        description: The newest coupons first.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/coupons.yaml#/CouponAdminList"
+
+cancel:
+  parameters:
+    - name: couponId
+      in: path
+      required: true
+      schema:
+        type: string
+  post:
+    tags: [Coupons]
+    summary: Cancel a coupon
+    description: Withdraws an open coupon no order is paying with right now. Its creator hears about it.
+    operationId: cancelCoupon
+    security:
+      - sessionAuth: []
+    responses:
+      "200":
+        description: Cancelled.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/coupons.yaml#/CouponAdmin"
+      "404":
+        description: No such coupon.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+      "409":
+        description: The coupon is not open, or an order is paying with it.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+
+by-code:
+  parameters:
+    - name: code
+      in: path
+      required: true
+      schema:
+        type: string
+  get:
+    tags: [Coupons]
+    summary: Read a coupon by its link
+    description: What the shop needs to put the coupon's products in the basket. The code is the secret in the coupon's link.
+    operationId: getCouponByCode
+    security:
+      - {}
+    responses:
+      "200":
+        description: The coupon.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/coupons.yaml#/CouponPublic"
+      "404":
+        description: No such coupon.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"

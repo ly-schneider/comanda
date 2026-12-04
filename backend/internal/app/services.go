@@ -20,6 +20,7 @@ func NewServices() fx.Option {
 		fx.Provide(
 			service.NewCatalogCache,
 			service.NewPaymentService,
+			service.NewCouponService,
 			service.NewQRKeyService,
 			service.NewSettingsService,
 			service.NewProductService,

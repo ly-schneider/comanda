@@ -1,11 +1,13 @@
 "use client"
 
 import { useRouter } from "next/navigation"
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { AuthNudgeBanner } from "@/components/auth/auth-nudge"
 import { CheckoutClient } from "@/components/payment/checkout-client"
 import { useAuth } from "@/contexts/auth-context"
 import { useCart } from "@/contexts/cart-context"
+import { couponDiscountCents, loadCoupon } from "@/lib/coupon-storage"
+import { cartDepositCents } from "@/lib/utils"
 
 export default function PaymentPage() {
   const { cart } = useCart()
@@ -13,6 +15,11 @@ export default function PaymentPage() {
   const { user } = useAuth()
 
   const isAuthenticated = !!user
+  const [free, setFree] = useState(false)
+
+  useEffect(() => {
+    setFree(cart.totalCents - couponDiscountCents(cart.items, loadCoupon()) + cartDepositCents(cart.items) === 0)
+  }, [cart])
 
   useEffect(() => {
     if (cart.items.length === 0) router.replace("/checkout")
@@ -21,7 +28,7 @@ export default function PaymentPage() {
   return (
     <div className="flex flex-1 flex-col">
       <main className="container mx-auto flex-1 overflow-y-auto px-4 pt-4 pb-28">
-        <h2 className="mb-4 text-2xl font-semibold">Mit TWINT bezahlen</h2>
+        <h2 className="mb-4 text-2xl font-semibold">{free ? "Gratis bestellen" : "Mit TWINT bezahlen"}</h2>
         <AuthNudgeBanner />
         <CheckoutClient />
         {!isAuthenticated && (

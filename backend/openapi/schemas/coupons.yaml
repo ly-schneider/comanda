@@ -1,0 +1,131 @@
+CouponItem:
+  type: object
+  required: [productId, quantity]
+  properties:
+    productId:
+      type: string
+    quantity:
+      type: integer
+      minimum: 1
+      description: Units of this product that are free with the coupon.
+
+CouponCreate:
+  type: object
+  required: [reference, label, items]
+  properties:
+    reference:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: Your id for the coupon. The same reference twice is one coupon.
+    label:
+      type: string
+      minLength: 1
+      maxLength: 60
+      description: Shown next to the free products in the basket and on the order.
+    items:
+      type: array
+      minItems: 1
+      description: Each product once. At most 10 units in total.
+      items:
+        $ref: "#/CouponItem"
+    expiresInMinutes:
+      type: integer
+      minimum: 5
+      maximum: 1440
+      default: 30
+      description: How long the coupon can be used.
+
+Coupon:
+  type: object
+  required: [id, reference, status, label, items, expiresAt, url]
+  properties:
+    id:
+      type: string
+    reference:
+      type: string
+    status:
+      $ref: "#/CouponStatus"
+    label:
+      type: string
+    items:
+      type: array
+      items:
+        $ref: "#/CouponItem"
+    expiresAt:
+      type: string
+      format: date-time
+    url:
+      type: string
+      description: Opens the shop with the free products in the basket. Use it exactly as returned and never log it.
+
+CouponStatus:
+  type: string
+  enum: [open, redeemed, expired, cancelled]
+
+CouponPublicItem:
+  type: object
+  required: [productId, name, quantity]
+  properties:
+    productId:
+      type: string
+    name:
+      type: string
+    image:
+      type: string
+      nullable: true
+    quantity:
+      type: integer
+
+CouponPublic:
+  type: object
+  required: [status, label, expiresAt, items]
+  properties:
+    status:
+      $ref: "#/CouponStatus"
+    label:
+      type: string
+    expiresAt:
+      type: string
+      format: date-time
+    items:
+      type: array
+      items:
+        $ref: "#/CouponPublicItem"
+
+CouponAdmin:
+  type: object
+  required: [id, source, reference, status, label, items, expiresAt, createdAt]
+  properties:
+    id:
+      type: string
+    source:
+      type: string
+    reference:
+      type: string
+    status:
+      $ref: "#/CouponStatus"
+    label:
+      type: string
+    items:
+      type: array
+      items:
+        $ref: "#/CouponItem"
+    orderId:
+      type: string
+      nullable: true
+    expiresAt:
+      type: string
+      format: date-time
+    createdAt:
+      type: string
+      format: date-time
+
+CouponAdminList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/CouponAdmin"

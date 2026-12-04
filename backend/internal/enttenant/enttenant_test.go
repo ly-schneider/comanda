@@ -8,7 +8,9 @@ import (
 	"backend/internal/generated/ent/bundleslot"
 	"backend/internal/generated/ent/bundleslotoption"
 	"backend/internal/generated/ent/category"
+	"backend/internal/generated/ent/club100booking"
 	"backend/internal/generated/ent/club100redemption"
+	"backend/internal/generated/ent/coupon"
 	"backend/internal/generated/ent/device"
 	"backend/internal/generated/ent/devicebinding"
 	"backend/internal/generated/ent/deviceproduct"
@@ -51,6 +53,8 @@ var typeToTable = map[string]string{
 	"OrderPayment":             orderpayment.Table,
 	"OrderLineRedemption":      orderlineredemption.Table,
 	"InventoryLedger":          inventoryledger.Table,
+	"Club100Booking":           club100booking.Table,
+	"Coupon":                   coupon.Table,
 	"Club100Redemption":        club100redemption.Table,
 	"Settings":                 settings.Table,
 	"Idempotency":              idempotency.Table,

@@ -18,6 +18,9 @@ export type PluginDiscount = {
 
 export type PosGratisActionsCtx = {
   cartItems: CartItem[]
+  // The pending order the checkout holds, so a plugin can book against it
+  // before any money is taken.
+  orderId?: string
   applyDiscount: (discount: PluginDiscount | null) => void
 }
 

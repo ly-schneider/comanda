@@ -1,59 +1,55 @@
 import { describe, expect, it } from "vitest"
 import type { CartItem } from "@/types/cart"
-import { type Club100Member, computeClub100Discount } from "./discount"
+import { club100Basket, computeClub100Discount } from "./discount"
 
-const member = (remaining: number): Club100Member => ({
-  id: "p1",
-  firstName: "Alice",
-  lastName: "A",
-  remaining,
-  max: 5,
-})
+function item(id: string, productId: string, quantity: number, totalPriceCents: number): CartItem {
+  return {
+    id,
+    product: { id: productId, name: productId } as CartItem["product"],
+    quantity,
+    totalPriceCents,
+  }
+}
 
-const line = (id: string, productId: string, quantity: number, totalPriceCents: number): CartItem => ({
-  id,
-  product: { id: productId, name: productId } as CartItem["product"],
-  quantity,
-  totalPriceCents,
+describe("club100Basket", () => {
+  it("lists each product once with its variants added up", () => {
+    expect(
+      club100Basket([item("a", "burger", 1, 900), item("b", "burger", 2, 1100), item("c", "mate", 1, 400)])
+    ).toEqual([
+      { productId: "burger", name: "burger", quantity: 3 },
+      { productId: "mate", name: "mate", quantity: 1 },
+    ])
+  })
 })
 
 describe("computeClub100Discount", () => {
-  it("returns null when no free products are configured", () => {
-    expect(computeClub100Discount(member(3), [line("l1", "prd1", 1, 500)], [])).toBeNull()
+  it("makes exactly what the club allows free", () => {
+    const d = computeClub100Discount(
+      [item("a", "burger", 2, 900), item("c", "mate", 1, 400)],
+      [{ productId: "burger", quantity: 1 }]
+    )
+    expect(d?.totalDiscountCents).toBe(900)
+    expect(d?.items).toEqual([
+      { cartItemId: "a", productId: "burger", productName: "burger", discountedQuantity: 1, unitPriceCents: 900 },
+    ])
   })
 
-  it("returns null when the member has no redemptions left", () => {
-    expect(computeClub100Discount(member(0), [line("l1", "prd1", 1, 500)], ["prd1"])).toBeNull()
+  it("takes the dearest variant of a product first", () => {
+    const d = computeClub100Discount(
+      [item("a", "burger", 1, 900), item("b", "burger", 1, 1100)],
+      [{ productId: "burger", quantity: 1 }]
+    )
+    expect(d?.items[0]?.cartItemId).toBe("b")
+    expect(d?.totalDiscountCents).toBe(1100)
   })
 
-  it("returns null when the cart has no eligible products", () => {
-    expect(computeClub100Discount(member(3), [line("l1", "prd9", 1, 500)], ["prd1"])).toBeNull()
+  it("never gives away more units than the basket holds", () => {
+    const d = computeClub100Discount([item("a", "burger", 1, 900)], [{ productId: "burger", quantity: 3 }])
+    expect(d?.items[0]?.discountedQuantity).toBe(1)
   })
 
-  it("discounts a single eligible line", () => {
-    const d = computeClub100Discount(member(3), [line("l1", "prd1", 1, 500)], ["prd1"])
-    expect(d?.totalDiscountCents).toBe(500)
-    expect(d?.discountedItems).toHaveLength(1)
-  })
-
-  it("caps discounted quantity within a line at the remaining redemptions", () => {
-    const d = computeClub100Discount(member(2), [line("l1", "prd1", 3, 400)], ["prd1"])
-    expect(d?.discountedItems[0]?.discountedQuantity).toBe(2)
-    expect(d?.totalDiscountCents).toBe(800)
-  })
-
-  it("stops once redemptions run out across multiple eligible lines", () => {
-    const cart = [line("l1", "prd1", 1, 300), line("l2", "prd1", 1, 300), line("l3", "prd1", 1, 300)]
-    const d = computeClub100Discount(member(2), cart, ["prd1"])
-    expect(d?.discountedItems).toHaveLength(2)
-    expect(d?.totalDiscountCents).toBe(600)
-  })
-
-  it("skips non-eligible lines while discounting eligible ones", () => {
-    const cart = [line("l1", "prd9", 2, 999), line("l2", "prd1", 1, 250)]
-    const d = computeClub100Discount(member(2), cart, ["prd1"])
-    expect(d?.discountedItems).toHaveLength(1)
-    expect(d?.discountedItems[0]?.productId).toBe("prd1")
-    expect(d?.totalDiscountCents).toBe(250)
+  it("gives nothing when the club named nothing in the basket", () => {
+    expect(computeClub100Discount([item("a", "burger", 1, 900)], [])).toBeNull()
+    expect(computeClub100Discount([item("a", "burger", 1, 900)], [{ productId: "mate", quantity: 1 }])).toBeNull()
   })
 })

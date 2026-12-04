@@ -178,6 +178,31 @@ func (h *Handlers) CreateOrder(w http.ResponseWriter, r *http.Request, params ge
 		Origin:        origin,
 	}
 
+	// A coupon from its link: its products are priced at 0, and this order
+	// holds it until it is paid or given up.
+	var claimed *ent.Coupon
+	if body.CouponCode != nil && *body.CouponCode != "" && origin == order.OriginShop {
+		c, free, err := h.coupons.Claim(ctx, *body.CouponCode)
+		if err != nil {
+			if claimedID != nil {
+				_ = h.idempotency.Discard(ctx, *claimedID)
+			}
+			switch {
+			case errors.Is(err, service.ErrCouponNotFound):
+				writeError(w, http.StatusNotFound, "coupon_not_found", "Coupon not found")
+			case errors.Is(err, service.ErrCouponInUse):
+				writeError(w, http.StatusConflict, "coupon_in_use", "Another order is paying with this coupon")
+			case errors.Is(err, service.ErrCouponNotOpen):
+				writeError(w, http.StatusConflict, "coupon_not_open", "The coupon is used or expired")
+			default:
+				writeEntError(w, err)
+			}
+			return
+		}
+		claimed = c
+		input.FreeUnits = free
+	}
+
 	var userID *string
 	if origin != order.OriginPos {
 		if uid, ok := auth.GetUserID(ctx); ok {
@@ -202,6 +227,13 @@ func (h *Handlers) CreateOrder(w http.ResponseWriter, r *http.Request, params ge
 		}
 		writeError(w, http.StatusBadRequest, "order_failed", err.Error())
 		return
+	}
+
+	if claimed != nil {
+		if err := h.coupons.Attach(ctx, claimed.ID, prep.OrderID); err != nil {
+			writeEntError(w, err)
+			return
+		}
 	}
 
 	apiOrder := toAPIOrder(prep.Order)
@@ -566,6 +598,18 @@ func (h *Handlers) CreateOrderPayment(w http.ResponseWriter, r *http.Request, or
 		returnURL := ""
 		if body.ReturnUrl != nil {
 			returnURL = *body.ReturnUrl
+		}
+
+		// Everything free with a coupon: nothing to pay, no provider.
+		if o.TotalCents == 0 {
+			if err := h.payments.MarkOrderPaidFree(ctx, id); err != nil {
+				writeError(w, http.StatusBadRequest, "payment_failed", err.Error())
+				return
+			}
+			resp := map[string]any{"orderId": id, "method": "twint", "redirectUrl": returnURL}
+			cachePaymentResponse(resp)
+			response.WriteJSON(w, http.StatusCreated, resp)
+			return
 		}
 
 		if !h.payments.IsPaymentConfigured(ctx) {

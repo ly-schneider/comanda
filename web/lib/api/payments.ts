@@ -10,6 +10,8 @@ export interface CheckoutItem {
 export interface CreateOrderRequest {
   items: CheckoutItem[]
   contactEmail?: string
+  // From a coupon's link: its products are priced at 0 on the server.
+  couponCode?: string
 }
 
 export interface CreateOrderResponse {

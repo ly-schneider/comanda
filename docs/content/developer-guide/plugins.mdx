@@ -5,7 +5,7 @@ description: "Checkliste zum Bauen eines Plugins: Backend, Web und Tests"
 
 # Konzept
 
-Tenant-optionale Funktionen (z. B. die Club100/Elvanto-Integration, die nur ein Tenant braucht)
+Tenant-optionale Funktionen (z. B. die Anbindung an das System des 100 Club, die nur ein Tenant braucht)
 leben nicht im Core, sondern als **Plugin**: in-tree, mitkompiliert, per-Tenant zur Laufzeit
 aktivierbar. Der Core stellt benannte Extension Points bereit; ein Plugin bringt eigene Schemas,
 Services, Endpoints und UI mit. Deaktiviert = unsichtbar: Routen liefern **404**, keine UI, keine
@@ -86,14 +86,10 @@ func (p *Plugin) Routes(wrapper *generated.ServerInterfaceWrapper, mw plugin.Mid
     w.Handler = &handlers{rt: p.rt}
     return func(r chi.Router) {
         r.Group(func(gr chi.Router) {
+            gr.Use(mw.RequireEnabled)
             gr.Use(mw.RequireDevice(auth.DeviceTypePOS))
-            gr.Get("/people", w.Club100ListPeople)
-        })
-        r.Group(func(gr chi.Router) {
-            gr.Use(mw.RequireAuth())
-            gr.Use(mw.RequireTenantRole(auth.TierAppAdmin))
-            gr.Use(mw.CSRF)
-            gr.Put("/settings", w.Club100UpdateSettings)
+            gr.Post("/redeemable", w.Club100CheckRedeemable)
+            gr.Post("/orders/{orderId}/booking", w.Club100BookOrder)
         })
     }
 }
@@ -114,8 +110,8 @@ Auch Plugin-Endpoints laufen durch die oapi-codegen-Pipeline:
 1. Pfade in `openapi/paths/plugins/<key>.yaml`, Schemas in `openapi/schemas/plugins/<key>.yaml`.
 2. In der Root-`openapi.yaml` explizite `/plugins/<key>/…`-Einträge, die diese Dateien `$ref`-en
    (in-tree Plugins ⇒ committete Refs, kein Merge-Tooling).
-3. Jede `operationId` mit dem Plugin-Key prefixen (`club100ListPeople`); kollidiert so nie mit Core
-   oder einem anderen Plugin. Dann `just generate-api`, danach `wrapper.Club100ListPeople` in der
+3. Jede `operationId` mit dem Plugin-Key prefixen (`club100CheckRedeemable`); kollidiert so nie mit Core
+   oder einem anderen Plugin. Dann `just generate-api`, danach `wrapper.Club100CheckRedeemable` in der
    Plugin-Route-Gruppe verdrahten.
 
 Core-Plugin-Management (`/plugins`, `/platform/tenants/{tenantId}/plugins`) liegt in den normalen
@@ -125,7 +121,7 @@ sind gitignored.
 ## 5. Ent-Schema + RLS-Coverage
 
 Ent generiert aus einem einzigen Schema-Package. Plugin-Entities leben deshalb in
-`internal/schema/`, **key-prefixed** (`club100_redemption.go`, `station_enroll_token.go`), nicht im
+`internal/schema/`, **key-prefixed** (`club100_booking.go`, `station_enroll_token.go`), nicht im
 Plugin-Verzeichnis. Alles andere (Service, Repo, Handler, Client) bleibt unter
 `internal/plugin/<key>/`.
 
@@ -154,7 +150,8 @@ konsistent auftauchen; sonst schlägt CI fehl oder RLS greift nicht:
    Cross-Tenant-Tests, dass Tenant A Tenant Bs Zeilen nicht sieht.
 
 Ent-Edges zu Core-Entities sind **unidirektional** (`edge.To`): das Core-Schema trägt keinen
-Back-Ref auf ein Plugin (siehe `club100_redemption` → `Order`).
+Back-Ref auf ein Plugin (siehe `club100_redemption` → `Order`). Wer eine Bestellung überleben muss
+— eine unbezahlte Bestellung wird gelöscht —, speichert nur ihre ID (`club100_booking.order_id`).
 
 ## 6. Enablement, Config, Secrets
 
@@ -162,8 +159,8 @@ Aktivierung und Konfiguration liegen in `tenant_plugin` (`TenantMixin`/RLS, uniq
 `(tenant_id, plugin_key)`):
 
 - `enabled` bool
-- `config` jsonb — **nicht-geheime**, tenant-sichtbare Config (z. B. `maxRedemptions`, `freeProductIds`)
-- `secrets_enc` bytea — AES-256-GCM-verschlüsselte JSON-Map (z. B. Elvanto API-Key), Master-Key aus
+- `config` jsonb — **nicht-geheime**, tenant-sichtbare Config
+- `secrets_enc` bytea — AES-256-GCM-verschlüsselte JSON-Map (z. B. Adresse und Schlüssel des 100 Club), Master-Key aus
   Doppler (`PAYMENTS_MASTER_KEY`, gleicher `crypto.Encryptor` wie Payrexx)
 - `secrets_configured_at` — Write-only-Indikator
 
@@ -201,6 +198,10 @@ Per Type-Assertion vom Core erkannt:
   einer Zahlung zugeschrieben. Der Hook feuert bei voller Comp (`gratis_plugin`) **und** bei
   gemischten Körben (cash/card/twint mit `plugin`-Feld). Der Core persistiert `plugin_key` neben
   `method`, damit «bezahlt via Club100» abfragbar bleibt.
+
+- **`RefundHook`** — `OnOrderRefunded(ctx, order, in plugin.RefundedOrder) error` gibt zurück, was
+  eine Bestellung verbraucht hat, wenn sie storniert oder (teilweise) zurückerstattet wird. Läuft für
+  jeden Plugin-Key auf den Zahlungen der Bestellung; ein Fehler wird geloggt, nicht geworfen.
 - **`Starter`** — `Start(ctx) error` für einen langlaufenden Loop (Muster wie der DomainVerifier).
 
 ---
@@ -220,10 +221,11 @@ const manifest: PluginManifest = {
   name: "100 Club",
   slots: {
     "pos.gratis.actions": dynamic(() => import("./club100/gratis-action")),
-    "admin.settings.section": dynamic(() => import("./club100/admin-settings")),
-    "platform.plugin.config": dynamic(() => import("./club100/platform-config")),
+    "platform.plugin.config": dynamic(
+      () => import("./club100/platform-config"),
+    ),
   },
-}
+};
 ```
 
 ## 2. Slots + Contracts
@@ -231,12 +233,12 @@ const manifest: PluginManifest = {
 `<PluginSlot name="…" ctx={…} />` rendert die Slot-Komponente jedes aktivierten Plugins mit typisiertem
 `ctx` plus dessen public `config`. Nichts rendert, wenn kein aktiviertes Plugin den Slot bedient.
 
-| Slot | Ort | `ctx` |
-| --- | --- | --- |
-| `pos.gratis.actions` | POS-Gratis-Dialog (hinter «Jetzt bezahlen») | `{ cartItems; applyDiscount(d \| null) }` |
-| `admin.settings.section` | Tenant-Admin-Settings | `{ token: string }` |
-| `device.pairing.actions` | Pairing-Screens `/station` + `/pos` | `{ deviceType }` |
-| `platform.plugin.config` | Platform-Admin-Plugin-Manager | Props (kein `PluginSlot`), s. u. |
+| Slot                     | Ort                                         | `ctx`                                     |
+| ------------------------ | ------------------------------------------- | ----------------------------------------- |
+| `pos.gratis.actions`     | POS-Gratis-Dialog (hinter «Jetzt bezahlen») | `{ cartItems; applyDiscount(d \| null) }` |
+| `admin.settings.section` | Tenant-Admin-Settings                       | `{ token: string }`                       |
+| `device.pairing.actions` | Pairing-Screens `/station` + `/pos`         | `{ deviceType }`                          |
+| `platform.plugin.config` | Platform-Admin-Plugin-Manager               | Props (kein `PluginSlot`), s. u.          |
 
 Payment-Slot-Contract: `pos.gratis.actions` rendert eine Kachel neben Gäste / VIP / Mitarbeiter und ruft
 `applyDiscount({ pluginKey, label, amountCents, paymentData })`. Deckt der Rabatt den Korb, schliesst der
@@ -250,12 +252,12 @@ fremde Tenants); es wird direkt aus der Registry via `getPlatformConfigComponent
 
 ```ts
 {
-  tenantId: string
-  pluginKey: string
-  config: Record<string, unknown>
-  secretsConfiguredAt: string | null
-  onSave: (patch: { enabled?; config?; secrets? }) => Promise<void>
-  saving: boolean
+  tenantId: string;
+  pluginKey: string;
+  config: Record<string, unknown>;
+  secretsConfiguredAt: string | null;
+  onSave: (patch: { enabled?; config?; secrets? }) => Promise<void>;
+  saving: boolean;
 }
 ```
 

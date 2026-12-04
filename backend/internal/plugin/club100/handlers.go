@@ -2,9 +2,11 @@ package club100
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"backend/internal/generated/api/generated"
+	"backend/internal/repository"
 	"backend/internal/response"
 
 	"go.uber.org/zap"
@@ -17,75 +19,87 @@ type handlers struct {
 	rt *runtime
 }
 
-func (h *handlers) svc() Service { return h.rt.svc }
-
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	response.WriteJSON(w, status, generated.Error{Code: code, Message: message})
 }
 
-func (h *handlers) Club100ListPeople(w http.ResponseWriter, r *http.Request) {
-	people, err := h.svc().GetPeopleWithRedemptions(r.Context())
-	if err != nil {
-		h.rt.logger.Error("club100 list people failed", zap.Error(err))
-		writeError(w, http.StatusInternalServerError, "club100_error", err.Error())
+func (h *handlers) Club100CheckRedeemable(w http.ResponseWriter, r *http.Request) {
+	var body generated.Club100RedeemableRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.MemberId == "" || len(body.Products) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_body", "memberId and products are required")
 		return
 	}
-	items := make([]generated.Club100Person, 0, len(people))
-	for _, p := range people {
-		items = append(items, generated.Club100Person{
-			Id:        p.ID,
-			FirstName: p.FirstName,
-			LastName:  p.LastName,
-			Remaining: p.Remaining,
-			Max:       p.Max,
-		})
-	}
-	response.WriteJSON(w, http.StatusOK, generated.Club100PersonList{Items: items})
-}
-
-func (h *handlers) Club100GetRemaining(w http.ResponseWriter, r *http.Request, elvantoPersonId string) {
-	remaining, max, err := h.svc().GetRemainingRedemptions(r.Context(), elvantoPersonId)
+	res, err := h.rt.svc.Check(r.Context(), body.MemberId, fromAPIProducts(body.Products))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "club100_error", err.Error())
+		h.clubError(w, "check", err)
 		return
 	}
-	response.WriteJSON(w, http.StatusOK, generated.Club100Remaining{
-		ElvantoPersonId: elvantoPersonId,
-		Remaining:       remaining,
-		Max:             max,
+	response.WriteJSON(w, http.StatusOK, generated.Club100Redeemable{
+		MemberId:    body.MemberId,
+		DisplayName: res.Member.DisplayName,
+		Products:    toAPIProducts(res.Products),
 	})
 }
 
-func (h *handlers) Club100GetSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := h.svc().GetSettings(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "club100_error", err.Error())
+func (h *handlers) Club100BookOrder(w http.ResponseWriter, r *http.Request, orderId string) {
+	var body generated.Club100BookingRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.MemberId == "" || len(body.Products) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_body", "memberId and products are required")
 		return
 	}
-	response.WriteJSON(w, http.StatusOK, toAPISettings(settings))
+	name := ""
+	if body.MemberName != nil {
+		name = *body.MemberName
+	}
+	b, err := h.rt.svc.Book(r.Context(), orderId, body.MemberId, name, fromAPIProducts(body.Products))
+	switch {
+	case errors.Is(err, ErrOrderNotBookable):
+		writeError(w, http.StatusUnprocessableEntity, "order_not_bookable", err.Error())
+		return
+	case errors.Is(err, repository.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "Order not found")
+		return
+	case err != nil:
+		h.clubError(w, "book", err)
+		return
+	}
+	products := make([]generated.Club100ProductQuantity, 0, len(b.Products))
+	for _, p := range b.Products {
+		products = append(products, generated.Club100ProductQuantity{ProductId: p.ProductID, Quantity: p.Quantity})
+	}
+	response.WriteJSON(w, http.StatusCreated, generated.Club100Booking{OrderId: b.OrderID, MemberName: b.MemberName, Products: products})
 }
 
-func (h *handlers) Club100UpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var body generated.Club100SettingsUpdate
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_body", "Invalid request body")
+// clubError turns the club's answer into ours: a decline keeps its code for
+// the till, anything else means the member pays normally.
+func (h *handlers) clubError(w http.ResponseWriter, call string, err error) {
+	var decline *Decline
+	if errors.As(err, &decline) {
+		writeError(w, http.StatusConflict, decline.Code, "The club declined")
 		return
 	}
-	settings, err := h.svc().SetSettings(r.Context(), body.FreeProductIds, body.MaxRedemptions)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "club100_error", err.Error())
-		return
+	if !errors.Is(err, ErrClubUnavailable) {
+		h.rt.logger.Error("club100 "+call+" failed", zap.Error(err))
 	}
-	response.WriteJSON(w, http.StatusOK, toAPISettings(settings))
+	writeError(w, http.StatusServiceUnavailable, "club_unavailable", "The club's system is not reachable")
 }
 
-func toAPISettings(s Settings) generated.Club100Settings {
-	ids := s.FreeProductIDs
-	if ids == nil {
-		ids = []string{}
+func fromAPIProducts(in []generated.Club100ProductQuantity) []ProductQuantity {
+	out := make([]ProductQuantity, 0, len(in))
+	for _, p := range in {
+		name := ""
+		if p.Name != nil {
+			name = *p.Name
+		}
+		out = append(out, ProductQuantity{ProductID: p.ProductId, Name: name, Quantity: p.Quantity})
 	}
-	return generated.Club100Settings{
-		FreeProductIds: ids,
-		MaxRedemptions: s.MaxRedemptions,
+	return out
+}
+
+func toAPIProducts(in []ProductQuantity) []generated.Club100ProductQuantity {
+	out := make([]generated.Club100ProductQuantity, 0, len(in))
+	for _, p := range in {
+		out = append(out, generated.Club100ProductQuantity{ProductId: p.ProductID, Quantity: p.Quantity})
 	}
+	return out
 }

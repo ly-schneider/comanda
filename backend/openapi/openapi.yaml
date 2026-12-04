@@ -20,6 +20,8 @@ servers:
 tags:
   - name: Auth
     description: Authentication (OTP email delivery)
+  - name: Coupons
+    description: Free products in one shop order, created by a plugin's system
   - name: Products
     description: Product catalog (simple and bundle types)
   - name: Categories
@@ -75,6 +77,12 @@ paths:
   /auth/otp-email:
     $ref: "paths/auth.yaml#/otp-email"
 
+  /coupons:
+    $ref: "paths/coupons.yaml#/collection"
+  /coupons/{couponId}/cancel:
+    $ref: "paths/coupons.yaml#/cancel"
+  /coupons/code/{code}:
+    $ref: "paths/coupons.yaml#/by-code"
   /products:
     $ref: "paths/products.yaml#/collection"
   /products/{productId}:
@@ -247,12 +255,10 @@ paths:
   /plugins:
     $ref: "paths/plugins.yaml#/collection"
 
-  /plugins/club100/people:
-    $ref: "paths/plugins/club100.yaml#/people"
-  /plugins/club100/remaining/{elvantoPersonId}:
-    $ref: "paths/plugins/club100.yaml#/remaining"
-  /plugins/club100/settings:
-    $ref: "paths/plugins/club100.yaml#/settings"
+  /plugins/club100/redeemable:
+    $ref: "paths/plugins/club100.yaml#/redeemable"
+  /plugins/club100/orders/{orderId}/booking:
+    $ref: "paths/plugins/club100.yaml#/booking"
 
   /plugins/stationqr/presets:
     $ref: "paths/plugins/stationqr.yaml#/presets"
@@ -358,6 +364,10 @@ components:
       type: http
       scheme: bearer
       description: Device binding token (POS or Station)
+    couponKey:
+      type: http
+      scheme: bearer
+      description: Key Comanda created for a plugin's system to create coupons
     internalAuth:
       type: http
       scheme: bearer

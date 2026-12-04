@@ -1,61 +1,72 @@
-Club100Person:
+Club100ProductQuantity:
   type: object
-  required: [id, firstName, lastName, remaining, max]
+  required: [productId, quantity]
   properties:
-    id:
+    productId:
       type: string
-      description: Elvanto person ID
-    firstName:
+    name:
       type: string
-    lastName:
-      type: string
-    remaining:
+      description: Product name as shown at the till. For the club's logs only.
+    quantity:
       type: integer
-      description: Remaining free redemptions today
-    max:
-      type: integer
-      description: Maximum free redemptions per day
+      minimum: 1
 
-Club100PersonList:
+Club100RedeemableRequest:
   type: object
-  required: [items]
+  required: [memberId, products]
   properties:
-    items:
+    memberId:
+      type: string
+      maxLength: 512
+      description: The text inside the member's QR code, exactly as scanned.
+    products:
+      type: array
+      minItems: 1
+      maxItems: 100
+      items:
+        $ref: "#/Club100ProductQuantity"
+
+Club100Redeemable:
+  type: object
+  required: [memberId, displayName, products]
+  properties:
+    memberId:
+      type: string
+    displayName:
+      type: string
+      description: Name the cashier sees, to check it's the right person.
+    products:
+      type: array
+      description: Only what is free for this member, with the quantity the club allows.
+      items:
+        $ref: "#/Club100ProductQuantity"
+
+Club100BookingRequest:
+  type: object
+  required: [memberId, products]
+  properties:
+    memberId:
+      type: string
+      maxLength: 512
+    memberName:
+      type: string
+      maxLength: 200
+    products:
+      type: array
+      minItems: 1
+      maxItems: 100
+      items:
+        $ref: "#/Club100ProductQuantity"
+
+Club100Booking:
+  type: object
+  required: [orderId, memberName, products]
+  properties:
+    orderId:
+      type: string
+    memberName:
+      type: string
+    products:
       type: array
       items:
-        $ref: "#/Club100Person"
-
-Club100Remaining:
-  type: object
-  required: [elvantoPersonId, remaining, max]
-  properties:
-    elvantoPersonId:
-      type: string
-    remaining:
-      type: integer
-    max:
-      type: integer
-
-Club100Settings:
-  type: object
-  required: [freeProductIds, maxRedemptions]
-  properties:
-    freeProductIds:
-      type: array
-      items:
-        type: string
-      description: Product IDs redeemable for free by 100 Club members
-    maxRedemptions:
-      type: integer
-      description: Maximum free redemptions per member per day
-
-Club100SettingsUpdate:
-  type: object
-  properties:
-    freeProductIds:
-      type: array
-      items:
-        type: string
-    maxRedemptions:
-      type: integer
-      minimum: 0
+        $ref: "#/Club100ProductQuantity"

@@ -14,10 +14,18 @@ interface GratisTypeDialogProps {
   onOpenChange: (open: boolean) => void
   onSelect: (type: GratisType) => void
   cartItems: CartItem[]
+  orderId?: string
   onApplyDiscount: (discount: PluginDiscount | null) => void
 }
 
-export function GratisTypeDialog({ open, onOpenChange, onSelect, cartItems, onApplyDiscount }: GratisTypeDialogProps) {
+export function GratisTypeDialog({
+  open,
+  onOpenChange,
+  onSelect,
+  cartItems,
+  orderId,
+  onApplyDiscount,
+}: GratisTypeDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -52,7 +60,7 @@ export function GratisTypeDialog({ open, onOpenChange, onSelect, cartItems, onAp
             <Handshake className="size-10" />
             <span className="text-base font-medium">Mitarbeiter</span>
           </Button>
-          <PluginSlot name="pos.gratis.actions" ctx={{ cartItems, applyDiscount: onApplyDiscount }} />
+          <PluginSlot name="pos.gratis.actions" ctx={{ cartItems, orderId, applyDiscount: onApplyDiscount }} />
         </div>
       </DialogContent>
     </Dialog>

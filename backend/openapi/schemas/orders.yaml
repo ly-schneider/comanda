@@ -225,6 +225,13 @@ OrderCreate:
       type: string
       format: email
       description: Customer email for order notifications (optional if authenticated)
+    couponCode:
+      type: string
+      maxLength: 40
+      description: >-
+        The code from a coupon's link. Its products are priced at 0, up to the
+        coupon's quantities; an open coupon is held by this order until it is
+        paid or given up.
 
 OrderStatusUpdate:
   type: object

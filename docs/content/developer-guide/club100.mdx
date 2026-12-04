@@ -1,0 +1,70 @@
+---
+title: 100 Club
+description: Wie Comanda an der Kasse mit dem System des 100 Club spricht.
+---
+
+Der 100 Club führt seine Mitglieder, ihr Guthaben und die Gratis-Produkte in einem eigenen System.
+Comanda fragt es bei jedem Scan und bucht dort, bevor bezahlt wird; selbst zählt Comanda nichts.
+Der Vertrag ist die Spezifikation «100er Club API for Comanda». Code: `backend/internal/plugin/club100/`
+und `web/plugins/club100/`.
+
+## Einrichten
+
+Im Plattform-Admin beim Tenant das Plugin «100 Club» einschalten und Adresse und Schlüssel des Clubs
+eintragen. Comanda hängt `/comanda/redeemable`, `/comanda/redeem` und `/comanda/refunds` an die
+Adresse; nur https. Beides liegt verschlüsselt in `tenant_plugin.secrets_enc`.
+
+## An der Kasse
+
+1. Die Kasse legt beim Bezahlen die Bestellung an (`pending`). Unter «Gratis» öffnet «100 Club»
+   die Kamera; die Nummer unter dem QR-Code geht auch von Hand.
+2. `POST /v1/plugins/club100/redeemable` schickt den gescannten Text und den Warenkorb an den Club
+   (`/comanda/redeemable`). Zurück kommen der Name und, was gratis ist.
+3. «Gratis buchen» ruft `POST /v1/plugins/club100/orders/{orderId}/booking`: Comanda bucht beim
+   Club (`/comanda/redeem`, einmal wiederholt ohne Antwort) und merkt sich die Buchung in
+   `club100_booking`. Erst dann setzt die Kasse den Rabatt; die günstigeren Einheiten bleiben zu
+   bezahlen.
+4. Die Zahlung trägt das Plugin. `ValidatePayment` verlangt eine Buchung zur Bestellung,
+   `OnPaymentRecorded` markiert sie als bezahlt.
+
+Lehnt der Club ab, sieht die Kasse den Grund und scannt neu. Antwortet er nicht, bezahlt das
+Mitglied normal.
+
+## Kontingent zurück
+
+Comanda schickt `PUT /comanda/refunds`, sobald Guthaben zurückgeht:
+
+- **Rückerstattung oder Storno** (`RefundHook`): pro Produkt der Gesamtstand des Zurückgegebenen.
+  Zuerst gehen die bezahlten Einheiten zurück, erst danach die gratis.
+- **Nie bezahlt:** Eine gebuchte Bestellung, die nach zehn Minuten weg, storniert oder ohne das
+  Plugin bezahlt ist, gibt die ganze Bestellung zurück.
+- **Keine Antwort beim Buchen:** Der Club hat die Buchung vielleicht trotzdem gespeichert; Comanda
+  gibt sie vorsorglich zurück.
+
+Ein Hintergrundjob sendet alle 30 Sekunden, was offen ist, bis zu 100 Bestellungen pro Anfrage und
+pro Tenant, und wiederholt mit wachsenden Pausen (1 Minute bis 6 Stunden), bis der Club mit 200
+antwortet. Ein `400` oder `401` wird nicht wiederholt, sondern als Fehler geloggt und erst nach einem
+Tag wieder versucht.
+
+## Gutscheine im Shop
+
+Ein Gutschein macht einige Produkte in **einer** Shop-Bestellung gratis. Der Club legt ihn an, wenn ein
+Mitglied in seiner App auf «Gratis» tippt; das Mitglied landet über den Link direkt im Shop.
+
+- **Anlegen:** `POST /v1/coupons` mit dem Gutschein-Schlüssel. Den erzeugt der Plattform-Admin beim
+  Speichern des Club-Zugangs; Comanda kennt nur seinen SHA-256 (`couponKeyHash` in den Secrets) und
+  zeigt ihn einmal an. Der Schlüssel macht das Plugin zur Quelle (`coupon.source`). Dieselbe
+  `reference` zweimal ist ein Gutschein; höchstens 10 Stück; nur Produkte, die der Shop gerade
+  verkauft. Gültig 5 Minuten bis 24 Stunden, Vorgabe 30.
+- **Link:** `/coupon/{code}` legt die Produkte in den Warenkorb (Produkte mit Varianten oder Menüs
+  wählt der Gast selbst) und merkt sich den Gutschein für den Checkout.
+- **Checkout:** `POST /v1/orders` mit `couponCode`. Der Server prüft den Gutschein, preist bis zu
+  dessen Mengen die teuersten Einheiten mit 0 (das Depot bleibt) und hält den Gutschein für die
+  Bestellung. Ist nichts zu zahlen, schliesst die Zahlung ohne TWINT ab.
+- **Folgen:** Ein Hintergrundjob (`StartCouponSweeper`) schaut alle 30 Sekunden nach: bezahlte
+  Bestellung → `redeemed`; aufgegebene Bestellung → wieder offen; abgelaufen → `expired`;
+  Rückerstattung gratis abgegebener Einheiten → `refunded_quantity`. Jede Änderung erhöht die
+  `version` und geht per `CouponHook` an die Quelle, für den Club als
+  `PUT /comanda/coupons/{coupon_id}`, bis er bestätigt.
+- **Admin:** Unter Einstellungen listet «100 Club – Gutscheine» die Gutscheine; ein offener lässt
+  sich stornieren.

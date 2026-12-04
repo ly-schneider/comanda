@@ -2,6 +2,9 @@ package plugin
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,6 +24,10 @@ var (
 	ErrUnknownPlugin  = errors.New("plugin: unknown plugin key")
 	ErrPluginDisabled = errors.New("plugin: not enabled for tenant")
 	ErrNoPaymentHook  = errors.New("plugin: does not implement PaymentHook")
+	ErrNoRefundHook   = errors.New("plugin: does not implement RefundHook")
+	ErrNoCouponHook   = errors.New("plugin: does not implement CouponHook")
+	// ErrStopRetry marks a failure that sending the same thing again won't fix.
+	ErrStopRetry = errors.New("plugin: do not retry")
 )
 
 const enabledCacheTTL = 5 * time.Second
@@ -49,6 +56,11 @@ type UpdateInput struct {
 type Service interface {
 	Enabled(ctx context.Context, key string) (bool, error)
 	PaymentHook(ctx context.Context, key string) (PaymentHook, error)
+	RefundHook(ctx context.Context, key string) (RefundHook, error)
+	CouponHook(ctx context.Context, key string) (CouponHook, error)
+	// CouponSource names the enabled coupon-issuing plugin the key belongs to,
+	// or "" when it belongs to none.
+	CouponSource(ctx context.Context, presentedKey string) (string, error)
 	RequirePlugin(key string) func(http.Handler) http.Handler
 	ListPublic(ctx context.Context) ([]PublicPlugin, error)
 	Config(ctx context.Context, key string) (json.RawMessage, error)
@@ -124,6 +136,72 @@ func (s *service) Enabled(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *service) PaymentHook(ctx context.Context, key string) (PaymentHook, error) {
+	p, err := s.enabledPlugin(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	hook, ok := p.(PaymentHook)
+	if !ok {
+		return nil, ErrNoPaymentHook
+	}
+	return hook, nil
+}
+
+func (s *service) RefundHook(ctx context.Context, key string) (RefundHook, error) {
+	p, err := s.enabledPlugin(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	hook, ok := p.(RefundHook)
+	if !ok {
+		return nil, ErrNoRefundHook
+	}
+	return hook, nil
+}
+
+func (s *service) CouponHook(ctx context.Context, key string) (CouponHook, error) {
+	p, ok := s.registry[key]
+	if !ok {
+		return nil, ErrUnknownPlugin
+	}
+	// A disabled plugin still hears about coupons it created while enabled.
+	hook, ok := p.(CouponHook)
+	if !ok {
+		return nil, ErrNoCouponHook
+	}
+	return hook, nil
+}
+
+func (s *service) CouponSource(ctx context.Context, presentedKey string) (string, error) {
+	if presentedKey == "" {
+		return "", nil
+	}
+	sum := sha256.Sum256([]byte(presentedKey))
+	presented := hex.EncodeToString(sum[:])
+	for _, p := range s.order {
+		if _, ok := p.(CouponIssuer); !ok {
+			continue
+		}
+		enabled, err := s.Enabled(ctx, p.Key())
+		if err != nil {
+			return "", err
+		}
+		if !enabled {
+			continue
+		}
+		secrets, err := s.Secrets(ctx, p.Key())
+		if err != nil {
+			return "", err
+		}
+		stored := secrets["couponKeyHash"]
+		if stored != "" && subtle.ConstantTimeCompare([]byte(stored), []byte(presented)) == 1 {
+			return p.Key(), nil
+		}
+	}
+	return "", nil
+}
+
+func (s *service) enabledPlugin(ctx context.Context, key string) (Plugin, error) {
 	p, ok := s.registry[key]
 	if !ok {
 		return nil, ErrUnknownPlugin
@@ -135,11 +213,7 @@ func (s *service) PaymentHook(ctx context.Context, key string) (PaymentHook, err
 	if !enabled {
 		return nil, ErrPluginDisabled
 	}
-	hook, ok := p.(PaymentHook)
-	if !ok {
-		return nil, ErrNoPaymentHook
-	}
-	return hook, nil
+	return p, nil
 }
 
 func (s *service) RequirePlugin(key string) func(http.Handler) http.Handler {

@@ -2,7 +2,7 @@
 
 import { ArrowLeft } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/contexts/auth-context"
@@ -10,6 +10,7 @@ import { useCart } from "@/contexts/cart-context"
 import { isApiError } from "@/lib/api"
 import { createOrder, initiatePayment } from "@/lib/api/payments"
 import { extractSoldOutItems, extractUnavailableItems, stashSoldOut } from "@/lib/checkout-sold-out"
+import { type ActiveCoupon, clearCoupon, couponDiscountCents, loadCoupon } from "@/lib/coupon-storage"
 import { addOrder } from "@/lib/orders-storage"
 import { cartDepositCents, formatChf } from "@/lib/utils"
 
@@ -21,6 +22,14 @@ export function CheckoutClient() {
   const [email, setEmail] = useState(user?.email || "")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [coupon, setCoupon] = useState<ActiveCoupon | null>(null)
+
+  useEffect(() => {
+    setCoupon(loadCoupon())
+  }, [])
+
+  const discountCents = couponDiscountCents(cart.items, coupon)
+  const payableCents = cart.totalCents - discountCents + depositCents
 
   const handlePayment = async () => {
     if (cart.items.length === 0) return
@@ -43,7 +52,12 @@ export function CheckoutClient() {
       }))
 
       // Step 1: Create order
-      const orderRes = await createOrder({ items, contactEmail: email || undefined }, accessToken || undefined)
+      const orderRes = await createOrder(
+        { items, contactEmail: email || undefined, couponCode: coupon?.code },
+        accessToken || undefined
+      )
+      // The order holds the coupon now; it opens again if the payment is given up.
+      clearCoupon()
 
       const returnUrl = `${window.location.origin}/checkout/payment/next?order_id=${encodeURIComponent(orderRes.id)}`
 
@@ -90,6 +104,16 @@ export function CheckoutClient() {
         router.push("/checkout")
         return
       }
+      if (isApiError(e) && e.code?.startsWith("coupon_")) {
+        clearCoupon()
+        setCoupon(null)
+        setError(
+          e.code === "coupon_in_use"
+            ? "Der Gutschein wird gerade für eine andere Bestellung gebraucht. Bitte versuch es gleich nochmals."
+            : "Der Gutschein ist nicht mehr gültig. Ohne ihn kostet die Bestellung den vollen Preis."
+        )
+        return
+      }
       const msg = isApiError(e) || e instanceof Error ? e.message : "Fehler beim Erstellen der Zahlung"
       setError(msg)
     } finally {
@@ -112,9 +136,15 @@ export function CheckoutClient() {
             </div>
           </>
         )}
+        {coupon && discountCents > 0 && (
+          <div className="flex items-center justify-between text-sm text-green-700">
+            <span>Gutschein «{coupon.label}»</span>
+            <span>−{formatChf(discountCents)}</span>
+          </div>
+        )}
         <div className="flex items-center justify-between">
           <span>Gesamtsumme</span>
-          <strong>{formatChf(cart.totalCents + depositCents)}</strong>
+          <strong>{formatChf(payableCents)}</strong>
         </div>
       </div>
 
@@ -156,7 +186,7 @@ export function CheckoutClient() {
             disabled={loading || cart.items.length === 0}
             className="rounded-pill h-12 flex-1 text-base font-medium md:min-w-64 md:flex-none"
           >
-            {loading ? "Wird vorbereitet…" : "Jetzt mit TWINT zahlen"}
+            {loading ? "Wird vorbereitet…" : payableCents === 0 ? "Gratis bestellen" : "Jetzt mit TWINT zahlen"}
           </Button>
         </div>
       </div>
