@@ -11,23 +11,21 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-comanda}
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./db/provisioning/bootstrap-rls-roles.sql:/docker-entrypoint-initdb.d/01-bootstrap-rls-roles.sql:ro
-      - ./db/provisioning/docker-dev-passwords.sql:/docker-entrypoint-initdb.d/02-dev-passwords.sql:ro
+      - ./db/provisioning:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-comanda}",
-        ]
+        - CMD-SHELL
+        - pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-comanda}
       interval: 5s
       timeout: 5s
       retries: 5
 
   # MinIO — S3-compatible local object storage (staging/prod use Scaleway).
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     restart: unless-stopped
     ports:
       - "9000:9000" # S3 API
@@ -41,18 +39,15 @@ services:
 
   # One-shot: create the bucket and make it anonymously readable, mirroring the
   # public-read posture of the Scaleway bucket in staging/prod. The until-loop on
-  # `mc alias set` (which validates connectivity) waits for MinIO to be ready —
-  # the minio server image has no mc/curl for a healthcheck.
+  # `mc alias set` (which validates connectivity) waits for MinIO to be ready.
   minio-init:
-    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
     depends_on:
       - minio
-    entrypoint: >
-      /bin/sh -c "
-      until mc alias set local http://minio:9000 ${STORAGE_ACCESS_KEY_ID:-minioadmin} ${STORAGE_SECRET_ACCESS_KEY:-minioadmin}; do echo 'waiting for minio...'; sleep 1; done &&
-      mc mb --ignore-existing local/${STORAGE_BUCKET:-comanda-assets} &&
-      mc anonymous set download local/${STORAGE_BUCKET:-comanda-assets}
-      "
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "until mc alias set local http://minio:9000 ${STORAGE_ACCESS_KEY_ID:-minioadmin} ${STORAGE_SECRET_ACCESS_KEY:-minioadmin}; do echo 'waiting for minio...'; sleep 1; done && mc mb --ignore-existing local/${STORAGE_BUCKET:-comanda-assets} && mc anonymous set download local/${STORAGE_BUCKET:-comanda-assets}"
 
   # Mailpit for email testing
   mailpit:
