@@ -1,4 +1,4 @@
-name: backend
+name: comanda
 
 services:
   # PostgreSQL for local development (production uses db/provisioning/ for role setup)
