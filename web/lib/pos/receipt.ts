@@ -1,6 +1,6 @@
+import { renderReceiptImage } from "@/lib/pos/receipt-image"
 import type { PosPaymentMethod } from "@/types/order-queue"
 
-// Field names are part of the contract with the Android receipt renderer — keep in sync.
 export type ReceiptBranding = {
   displayName: string
   address: string | null
@@ -32,6 +32,8 @@ export type Receipt = {
   }>
   pickupQr?: string | null
   branding?: ReceiptBranding
+  orderTimestamp?: number
+  cardLast4?: string
 }
 
 export type CardCheckoutPayload = {
@@ -43,6 +45,9 @@ export type CardCheckoutPayload = {
 }
 
 export type PosBridge = {
+  // Takes {image: base64 PNG at the printer's width, correlationId}.
+  printImage?: (s: string) => void
+  // Apps before printImage drew the receipt themselves from this JSON.
   print?: (s: string) => void
   payWithCard?: (p: CardCheckoutPayload | string) => void
 }
@@ -66,12 +71,25 @@ export function getPosBridge(): PosBridge | undefined {
 }
 
 export function canPrintReceipt(): boolean {
-  return typeof getPosBridge()?.print === "function"
+  const bridge = getPosBridge()
+  return typeof bridge?.printImage === "function" || typeof bridge?.print === "function"
 }
 
 // Fire-and-forget; results arrive on the "comanda:print:result" window event.
 export function printReceipt(receipt: Receipt): void {
+  const bridge = getPosBridge()
   try {
-    getPosBridge()?.print?.(JSON.stringify(receipt))
-  } catch {}
+    if (typeof bridge?.printImage === "function") {
+      const image = renderReceiptImage(receipt)
+      bridge.printImage(JSON.stringify({ image, correlationId: `print_${Date.now()}` }))
+      return
+    }
+    bridge?.print?.(JSON.stringify(receipt))
+  } catch {
+    window.dispatchEvent(
+      new CustomEvent("comanda:print:result", {
+        detail: { success: false, error: "Die Quittung konnte nicht erstellt werden." },
+      })
+    )
+  }
 }

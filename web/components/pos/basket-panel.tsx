@@ -406,6 +406,7 @@ export function BasketPanel({ mode = "QR_CODE", submitOrder, createOrder, discar
                 totalCents: payableTotal,
                 depositCents: depositCents > 0 ? depositCents : undefined,
                 cardTransactionId: d.txId || undefined,
+                cardLast4: d.cardLast4 || undefined,
                 items: printItems,
                 orderTimestamp: Date.now(),
                 branding: receiptBranding,

@@ -29,14 +29,7 @@ import android.webkit.CookieManager
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothDevice
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
 import com.sumup.merchant.reader.api.SumUpPayment
@@ -51,106 +44,6 @@ import org.json.JSONArray
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 
-/** Branding supplied by the web POS in the print payload. All fields optional/nullable. */
-private data class ReceiptBranding(
-    val displayName: String?,
-    val address: String?,
-    val currency: String?
-)
-
-private fun parseBranding(obj: JSONObject): ReceiptBranding {
-    val b = obj.optJSONObject("branding")
-    return if (b != null) ReceiptBranding(
-        displayName = b.optString("displayName").ifBlank { null },
-        address     = b.optString("address").ifBlank { null },
-        currency    = b.optString("currency").ifBlank { null }
-    ) else ReceiptBranding(null, null, null)
-}
-
-/** One refunded/redeemable line on a slip. */
-private data class ReceiptLine(
-    val title: String,
-    val quantity: Int,
-    val unitPriceCents: Long,
-    val depositCents: Long,
-    val configuration: List<Pair<String, String>>
-)
-
-/** Receipt kind sent by the web POS; absent or unknown ⇒ "sale". */
-// A v3 pickup token is base64url of raw binary whose first byte is 0x03; decode
-// it so the QR can be rendered byte-mode. Non-v3 (e.g. the pickup URL) stays text.
-internal fun decodePickupTokenBytes(token: String): ByteArray? = try {
-    val bytes = Base64.getUrlDecoder().decode(token.trim())
-    if (bytes.size > 64 && bytes[0] == 0x03.toByte()) bytes else null
-} catch (_: IllegalArgumentException) {
-    null
-}
-
-private fun receiptKind(obj: JSONObject): String =
-    when (obj.optString("kind", "sale").lowercase()) {
-        "refund" -> "refund"
-        "pickup" -> "pickup"
-        else -> "sale"
-    }
-
-private fun prettyRefundMethod(method: String): String = when (method.lowercase()) {
-    "twint" -> "TWINT"
-    "cash-out", "cashout" -> "Cash-out"
-    "cash" -> "Bar"
-    "card" -> "Karte"
-    else -> method
-}
-
-internal fun prettyPayMethod(method: String, cardLast4: String?): String {
-    val base = when (method.lowercase()) {
-        "twint" -> "TWINT"
-        "cash" -> "Bar"
-        "card" -> "Karte"
-        "gratis_guest" -> "Gratis (Gast)"
-        "gratis_vip" -> "Gratis (VIP)"
-        "gratis_staff" -> "Gratis (Mitarbeiter)"
-        "gratis_plugin" -> "Gratis"
-        else -> if (method.isNotEmpty()) method.substring(0, 1).uppercase() + method.substring(1) else method
-    }
-    return if (method.equals("card", ignoreCase = true) && !cardLast4.isNullOrBlank()) "$base •••• $cardLast4" else base
-}
-
-internal fun formatReceiptDateTime(orderTs: Long, nowMs: Long): String = try {
-    val whenMs = if (orderTs > 0) orderTs else nowMs
-    java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.GERMANY).format(java.util.Date(whenMs))
-} catch (_: Throwable) { "" }
-
-private fun receiptDateTime(obj: JSONObject): String =
-    formatReceiptDateTime(obj.optLong("orderTimestamp", -1L), System.currentTimeMillis())
-
-private fun moneyStr(currency: String, cents: Long): String =
-    String.format("%s %.2f", currency, cents.toDouble() / 100.0)
-
-private fun parseReceiptLines(obj: JSONObject): List<ReceiptLine> {
-    val arr = obj.optJSONArray("items") ?: return emptyList()
-    val out = ArrayList<ReceiptLine>(arr.length())
-    for (i in 0 until arr.length()) {
-        val it = arr.optJSONObject(i) ?: continue
-        val cfg = ArrayList<Pair<String, String>>()
-        it.optJSONArray("configuration")?.let { ca ->
-            for (j in 0 until ca.length()) {
-                val c = ca.optJSONObject(j) ?: continue
-                cfg.add(c.optString("slot") to c.optString("choice"))
-            }
-        }
-        out.add(
-            ReceiptLine(
-                title = it.optString("title").ifBlank { "Artikel" },
-                quantity = it.optInt("quantity", 1),
-                unitPriceCents = it.optLong("unitPriceCents", -1L),
-                depositCents = it.optLong("depositCents", 0L),
-                configuration = cfg
-            )
-        )
-    }
-    return out
-}
-
 class WebPosActivity : ComponentActivity() {
 
     companion object {
@@ -160,7 +53,6 @@ class WebPosActivity : ComponentActivity() {
         private const val ESC_POS_MAX_IMAGE_ROWS = 255
     }
 
-    private val receiptMedium: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     private lateinit var webView: WebView
     private var allowedHost: String? = null
     private var pendingPayment: PendingPayment? = null
@@ -185,10 +77,6 @@ class WebPosActivity : ComponentActivity() {
         }
     // WebView camera permission request held while the OS CAMERA grant is pending
     private var pendingCameraRequest: PermissionRequest? = null
-    // Store last successful SumUp transaction details by correlationId/reference
-    private val txByCorrelation: MutableMap<String, JSONObject> = mutableMapOf()
-    // Last successful transaction (fallback when correlationId is not provided)
-    private var lastTx: JSONObject? = null
 
     // Simple prefs for storing selected printer
     private val prefs by lazy { getSharedPreferences("pos_prefs", Context.MODE_PRIVATE) }
@@ -477,76 +365,21 @@ class WebPosActivity : ComponentActivity() {
 
         // Called from JS: PosBridge.print(jsonStringOrObject)
         @JavascriptInterface
-        fun print(payload: String) {
-            val correlationId = try {
-                val obj = JSONObject(payload)
-                obj.optString("correlationId", "print_${System.currentTimeMillis()}")
-            } catch (_: Exception) {
-                "print_${System.currentTimeMillis()}"
-            }
-
-            // For MVP: use system print for HTML, ESC/POS for plain receipt
-            try {
-                val obj = try { JSONObject(payload) } catch (_: Exception) { JSONObject() }
-
-                // Skip printing silently if explicitly requested (e.g., Jeton mode)
-                val skipPrint = obj.optBoolean("skipPrint", false)
-                if (skipPrint) {
-                    sendEvent(
-                        "comanda:print:result",
-                        JSONObject().put("success", true).put("skipped", true).put("correlationId", correlationId)
-                    )
-                    return
-                }
-
-                val mode = obj.optString("mode", "escpos")
-                if (mode == "system") {
-                    val html = obj.optString("content", payload)
-                    printWithSystem(html) { success, error ->
-                        sendEvent(
-                            "comanda:print:result",
-                            JSONObject().put("success", success).put("error", error ?: JSONObject.NULL).put("correlationId", correlationId)
-                        )
-                    }
-                } else {
-                    // ESC/POS (and Phomemo fallback) path
-                    // Try to augment receipt content with SumUp tx details if available
-                    val rawContent = obj.optString("content", payload)
-                    // Optional explicit printer selection in payload
-                    val explicitPrinterAddr = obj.optString("printerAddress", obj.optString("printer", "")).ifBlank { null }
-                    val augmentedContent = try {
-                        val rc = JSONObject(rawContent)
-                        val method = rc.optString("method", "").lowercase()
-                        if (method == "card" && !rc.has("cardLast4")) {
-                            val tx = txByCorrelation[correlationId] ?: lastTx
-                            if (tx != null) {
-                                // Copy over known non-sensitive card + tx fields
-                                tx.optString("cardLast4").takeIf { it.isNotEmpty() }?.let { rc.put("cardLast4", it) }
-                                tx.optString("cardType").takeIf { it.isNotEmpty() }?.let { rc.put("cardType", it) }
-                                tx.optString("entryMode").takeIf { it.isNotEmpty() }?.let { rc.put("entryMode", it) }
-                                tx.optString("txId").takeIf { it.isNotEmpty() }?.let { rc.put("txId", it) }
-                                tx.optString("status").takeIf { it.isNotEmpty() }?.let { rc.put("txStatus", it) }
-                                // Prefer currency from tx; keep existing if already set
-                                if (!rc.has("currency")) tx.optString("currency").takeIf { it.isNotEmpty() }?.let { rc.put("currency", it) }
-                                if (!rc.has("totalCents")) tx.optLong("amountCents", -1L).takeIf { it >= 0 }?.let { rc.put("totalCents", it) }
-                            }
-                        }
-                        rc.toString()
-                    } catch (_: Throwable) {
-                        rawContent
-                    }
-                    val ok = printWithEscPos(augmentedContent, explicitPrinterAddr)
-                    sendEvent(
-                        "comanda:print:result",
-                        JSONObject().put("success", ok).put("correlationId", correlationId)
-                    )
-                }
+        // The web draws the receipt at the printer's width and sends it as a
+        // base64 PNG; the app only gets it to the printer.
+        fun printImage(payload: String) {
+            val obj = try { JSONObject(payload) } catch (_: Exception) { JSONObject() }
+            val correlationId = obj.optString("correlationId", "print_${System.currentTimeMillis()}")
+            val result = try {
+                val bytes = Base64.getDecoder().decode(obj.optString("image"))
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw Exception("invalid_image")
+                val address = obj.optString("printerAddress", "").ifBlank { null }
+                JSONObject().put("success", printBitmap(bmp, address))
             } catch (e: Exception) {
-                sendEvent(
-                    "comanda:print:result",
-                    JSONObject().put("success", false).put("error", e.message ?: "print failed").put("correlationId", correlationId)
-                )
+                JSONObject().put("success", false).put("error", e.message ?: "print failed")
             }
+            sendEvent("comanda:print:result", result.put("correlationId", correlationId))
         }
 
         // Return a JSON array string of paired Bluetooth printers the app can see
@@ -787,10 +620,6 @@ class WebPosActivity : ComponentActivity() {
                     // Mark overall status
                     txJson.put("success", true)
 
-                    // Keep for later augmentation during print
-                    if (ref.isNotBlank()) txByCorrelation[ref] = txJson
-                    lastTx = txJson
-
                     sendEvent(
                         "comanda:sumup:result",
                         txJson
@@ -845,36 +674,8 @@ class WebPosActivity : ComponentActivity() {
         } else true
     }
 
-    // Very small HTML print helper via hidden WebView
-    private fun printWithSystem(htmlContent: String, onResult: (success: Boolean, error: String?) -> Unit) {
-        val pv = WebView(this)
-        pv.settings.javaScriptEnabled = false
-        pv.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
-        pv.post {
-            try {
-                val printMgr = getSystemService(android.content.Context.PRINT_SERVICE) as android.print.PrintManager
-                val adapter = pv.createPrintDocumentAdapter("POS_Receipt")
-                val job = printMgr.print("POS_Receipt", adapter, android.print.PrintAttributes.Builder().build())
-
-                // Poll job state until it finishes one way or another
-                val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                fun check() {
-                    when {
-                        job.isCompleted -> onResult(true, null)
-                        job.isFailed -> onResult(false, "print_failed")
-                        job.isCancelled -> onResult(false, "print_cancelled")
-                        else -> handler.postDelayed({ check() }, 400)
-                    }
-                }
-                check()
-            } catch (t: Throwable) {
-                onResult(false, t.message ?: "print_failed")
-            }
-        }
-    }
-
-    // Minimal ESC/POS text printing using DantSu library; returns success
-    private fun printWithEscPos(content: String, preferredAddress: String? = null): Boolean {
+    // Prints a receipt image on the chosen (or first paired) printer; returns success.
+    private fun printBitmap(bmp: Bitmap, preferredAddress: String? = null): Boolean {
         if (!ensureBtPermissions()) return false
         return try {
             val connection = run {
@@ -901,7 +702,7 @@ class WebPosActivity : ComponentActivity() {
             if ((devName?.contains("T02", ignoreCase = true) == true || devName?.contains("Phomemo", ignoreCase = true) == true) && !devAddr.isNullOrBlank()) {
                 Log.d("POS_PRINT", "Detected Phomemo-like printer: $devName ($devAddr), using raw raster protocol")
                 try { connection.disconnect() } catch (_: Throwable) {}
-                return printWithPhomemo(devAddr, content)
+                return printWithPhomemo(devAddr, bmp)
             }
 
             // Try explicit connect to surface errors early for ESC/POS printers
@@ -918,10 +719,7 @@ class WebPosActivity : ComponentActivity() {
                 throw Exception(t.message ?: "bt_connect_failed")
             }
             val printer = com.dantsu.escposprinter.EscPosPrinter(connection, 203, 48f, 32)
-            // Print the receipt as a raster image; the printer's internal font inks unevenly.
-            val obj = try { JSONObject(content) } catch (_: Exception) { JSONObject() }
-            val branding = parseBranding(obj)
-            val bmp = renderReceiptBitmap(obj, branding)
+            // Printed as a raster image; the printer's internal font inks unevenly.
             // DantSu caps an <img> at 256 rows; taller images print as garbage text on some printers.
             val formatted = StringBuilder()
             var top = 0
@@ -947,7 +745,7 @@ class WebPosActivity : ComponentActivity() {
     }
 
     // Raw raster printing for Phomemo T02-like printers using SPP socket
-    private fun printWithPhomemo(macAddress: String, content: String): Boolean {
+    private fun printWithPhomemo(macAddress: String, bmp: Bitmap): Boolean {
         if (!ensureBtPermissions()) return false
         return try {
             val mgr = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
@@ -979,9 +777,6 @@ class WebPosActivity : ComponentActivity() {
                     try { dev.name } catch (_: SecurityException) { macAddress } catch (_: Throwable) { macAddress }
                 } else macAddress
                 Log.d("POS_PRINT", "Connected (raw) to printer: $name")
-
-                val obj = try { JSONObject(content) } catch (_: Exception) { JSONObject() }
-                val bmp = renderReceiptBitmap(obj, parseBranding(obj))
 
                 val out = sock.outputStream
                 val wBytes = bmp.width / 8
@@ -1050,221 +845,5 @@ class WebPosActivity : ComponentActivity() {
             try { Toast.makeText(this, "Drucken fehlgeschlagen: ${t.message}", Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
             false
         }
-    }
-
-    private class ReceiptCanvasBuilder(
-        val width: Int,
-        val padding: Int,
-        val lineSpacing: Int,
-        val qrSize: Int,
-    ) {
-        class Row(val height: Int, val draw: (Canvas, Float) -> Unit)
-
-        val rows = ArrayList<Row>()
-
-        fun gap(h: Int) { rows.add(Row(h) { _, _ -> }) }
-
-        fun textRow(text: String, p: Paint, center: Boolean, indent: Float = 0f, ellipsizeFn: (String, Paint, Float) -> String) {
-            val fm = Paint.FontMetrics(); p.getFontMetrics(fm)
-            val maxW = (width - padding * 2).toFloat() - indent
-            val display = ellipsizeFn(text, p, maxW)
-            rows.add(Row((fm.bottom - fm.top).toInt() + lineSpacing) { c, y ->
-                val x = if (center) ((width - p.measureText(display)) / 2f).coerceAtLeast(padding.toFloat())
-                else padding.toFloat() + indent
-                c.drawText(display, x, y - fm.top, p)
-            })
-        }
-
-        fun twoColRow(left: String, right: String, p: Paint, ellipsizeFn: (String, Paint, Float) -> String, indent: Float = 0f) {
-            val fm = Paint.FontMetrics(); p.getFontMetrics(fm)
-            rows.add(Row((fm.bottom - fm.top).toInt() + lineSpacing) { c, y ->
-                val rw = p.measureText(right)
-                val l = ellipsizeFn(left, p, ((width - padding * 2).toFloat() - rw - 8f - indent).coerceAtLeast(0f))
-                c.drawText(l, padding.toFloat() + indent, y - fm.top, p)
-                c.drawText(right, width - padding - rw, y - fm.top, p)
-            })
-        }
-
-        fun imageRow(bm: Bitmap) {
-            rows.add(Row(bm.height + lineSpacing) { c, y ->
-                c.drawBitmap(bm, ((width - bm.width) / 2f).coerceAtLeast(0f), y, null)
-            })
-        }
-
-        fun qrRow(data: String) {
-            val qrBmp = try {
-                val hints = mutableMapOf<EncodeHintType, Any>(
-                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-                    EncodeHintType.MARGIN to 2,
-                )
-                // Byte-mode QR of the raw bytes: ISO-8859-1 maps each byte 1:1 and, being
-                // the default QR charset, adds no ECI header, so the station reader gets
-                // them back exactly. Everything else stays a text QR.
-                val content = decodePickupTokenBytes(data)?.let {
-                    hints[EncodeHintType.CHARACTER_SET] = "ISO-8859-1"
-                    String(it, Charsets.ISO_8859_1)
-                } ?: data
-                val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, qrSize, qrSize, hints)
-                Bitmap.createBitmap(qrSize, qrSize, Bitmap.Config.RGB_565).also { bm ->
-                    for (x in 0 until qrSize) for (yy in 0 until qrSize) bm.setPixel(x, yy, if (matrix.get(x, yy)) Color.BLACK else Color.WHITE)
-                }
-            } catch (_: Throwable) { null }
-            if (qrBmp != null) imageRow(qrBmp)
-        }
-
-        fun build(): Bitmap {
-            val totalH = rows.sumOf { it.height }.coerceAtLeast(200)
-            val bmp = Bitmap.createBitmap(width, totalH, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            canvas.drawColor(Color.WHITE)
-            var y = 0f
-            for (r in rows) { r.draw(canvas, y); y += r.height }
-            return bmp
-        }
-    }
-
-    private fun renderReceiptBitmap(obj: JSONObject, branding: ReceiptBranding = ReceiptBranding(null, null, null)): Bitmap {
-        if (receiptKind(obj) != "sale") return renderSlipBitmap(obj, branding)
-
-        val width = 384
-        val padding = 10
-        val lineSpacing = 8
-        val topPad = 12
-        val bottomPad = 16
-        val qrSize = 288
-
-        // No anti-aliasing: thermal printers are 1-bit, and AA grey edges get thresholded
-        // away, breaking up thin strokes. Aliased text prints solid like the QR.
-        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 34f; typeface = receiptMedium }
-        val itemPaint = Paint().apply { color = Color.BLACK; textSize = 22f }
-        val totalPaint = Paint().apply { color = Color.BLACK; textSize = 26f; typeface = receiptMedium }
-        val small = Paint().apply { color = Color.BLACK; textSize = 18f }
-
-        val currency = branding.currency ?: obj.optString("currency", "CHF")
-        val totalCents = obj.optLong("totalCents", -1L)
-        val method = obj.optString("method", "card")
-        val cardLast4 = obj.optString("cardLast4", "").ifBlank { null }
-        val orderId = obj.optString("orderId", "-")
-        val dateStr = receiptDateTime(obj)
-        val pickupQr = obj.optString("pickupQr", "")
-
-        val b = ReceiptCanvasBuilder(width, padding, lineSpacing, qrSize)
-        val ell = { t: String, p: Paint, w: Float -> ellipsize(t, p, w) }
-
-        b.gap(topPad)
-        b.textRow("Abhol-Quittung", titlePaint, center = true, ellipsizeFn = ell)
-        b.gap(lineSpacing)
-
-        for (it in parseReceiptLines(obj)) {
-            val qtyTitle = "${it.quantity}x ${it.title}"
-            if (it.unitPriceCents >= 0) b.twoColRow(qtyTitle, moneyStr(currency, it.unitPriceCents * it.quantity), itemPaint, ell)
-            else b.textRow(qtyTitle, itemPaint, center = false, ellipsizeFn = ell)
-            for ((slot, choice) in it.configuration) b.textRow("$slot: $choice", small, center = false, indent = 16f, ellipsizeFn = ell)
-            if (it.depositCents > 0) b.twoColRow("Depot", moneyStr(currency, it.depositCents * it.quantity), small, ell, indent = 16f)
-        }
-        b.gap(lineSpacing)
-
-        if (totalCents >= 0) b.twoColRow("Total", moneyStr(currency, totalCents), totalPaint, ell)
-        if (method.equals("cash", ignoreCase = true)) {
-            val rec = obj.optLong("amountReceivedCents", -1L)
-            val chg = obj.optLong("changeCents", -1L)
-            if (rec >= 0) b.textRow("Erhalten: ${moneyStr(currency, rec)}", small, center = false, ellipsizeFn = ell)
-            if (chg >= 0) b.textRow("Rückgeld: ${moneyStr(currency, chg)}", small, center = false, ellipsizeFn = ell)
-        }
-
-        if (pickupQr.isNotEmpty()) {
-            b.gap(lineSpacing * 2)
-            b.qrRow(pickupQr)
-            b.gap(lineSpacing)
-        }
-
-        b.gap(lineSpacing)
-        b.textRow("Bestellung: $orderId", small, center = false, ellipsizeFn = ell)
-        b.textRow("Zahlart: ${prettyPayMethod(method, cardLast4)}", small, center = false, ellipsizeFn = ell)
-        if (dateStr.isNotEmpty()) b.textRow(dateStr, small, center = false, ellipsizeFn = ell)
-        branding.displayName?.let { b.textRow(it, small, center = false, ellipsizeFn = ell) }
-        (branding.address?.split("\n")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList())
-            .forEach { b.textRow(it, small, center = false, ellipsizeFn = ell) }
-        b.gap(bottomPad)
-
-        return b.build()
-    }
-
-    private fun renderSlipBitmap(obj: JSONObject, branding: ReceiptBranding): Bitmap {
-        val width = 384
-        val padding = 10
-        val lineSpacing = 8
-        val topPad = 12
-        val bottomPad = 4
-        val qrSize = 288
-
-        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 34f; typeface = receiptMedium }
-        val itemPaint = Paint().apply { color = Color.BLACK; textSize = 22f }
-        val totalPaint = Paint().apply { color = Color.BLACK; textSize = 26f; typeface = receiptMedium }
-        val small = Paint().apply { color = Color.BLACK; textSize = 18f }
-
-        val kind = receiptKind(obj)
-        val currency = branding.currency ?: obj.optString("currency", "CHF")
-        val orderId = obj.optString("orderId", "-")
-        val method = obj.optString("method", "")
-        val cardLast4 = obj.optString("cardLast4", "").ifBlank { null }
-        val totalCents = obj.optLong("totalCents", -1L)
-        val refundCents = obj.optLong("refundCents", -1L)
-        val refundAmount = if (refundCents >= 0) refundCents else totalCents
-        val pickupQr = obj.optString("pickupQr", "")
-        val dateStr = receiptDateTime(obj)
-
-        val b = ReceiptCanvasBuilder(width, padding, lineSpacing, qrSize)
-        val ell = { t: String, p: Paint, w: Float -> ellipsize(t, p, w) }
-
-        b.gap(topPad)
-        val titleText = when (kind) { "pickup" -> "Abhol-Quittung"; else -> "Rückerstattung" }
-        b.textRow(titleText, titlePaint, center = true, ellipsizeFn = ell)
-        b.gap(lineSpacing)
-
-        for (it in parseReceiptLines(obj)) {
-            val qtyTitle = "${it.quantity}x ${it.title}"
-            if (it.unitPriceCents >= 0) b.twoColRow(qtyTitle, moneyStr(currency, it.unitPriceCents * it.quantity), itemPaint, ell)
-            else b.textRow(qtyTitle, itemPaint, center = false, ellipsizeFn = ell)
-            for ((slot, choice) in it.configuration) b.textRow("$slot: $choice", small, center = false, indent = 16f, ellipsizeFn = ell)
-            if (it.depositCents > 0) b.twoColRow("Depot", moneyStr(currency, it.depositCents * it.quantity), small, ell, indent = 16f)
-        }
-        b.gap(lineSpacing)
-
-        if (kind == "refund" && refundAmount >= 0) {
-            b.twoColRow("Rückerstattung", "-${moneyStr(currency, refundAmount)}", totalPaint, ell)
-        }
-
-        if (kind == "pickup" && pickupQr.isNotEmpty()) {
-            b.gap(lineSpacing * 2)
-            b.qrRow(pickupQr)
-            b.gap(lineSpacing)
-        }
-
-        b.gap(lineSpacing)
-        b.textRow("Bestellung: $orderId", small, center = false, ellipsizeFn = ell)
-        if (method.isNotBlank()) {
-            val methodLine = if (kind == "refund") "Methode: ${prettyRefundMethod(method)}" else "Zahlart: ${prettyPayMethod(method, cardLast4)}"
-            b.textRow(methodLine, small, center = false, ellipsizeFn = ell)
-        }
-        if (dateStr.isNotEmpty()) b.textRow(dateStr, small, center = false, ellipsizeFn = ell)
-        branding.displayName?.let { b.textRow(it, small, center = false, ellipsizeFn = ell) }
-        (branding.address?.split("\n")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList())
-            .forEach { b.textRow(it, small, center = false, ellipsizeFn = ell) }
-        b.gap(bottomPad)
-
-        return b.build()
-    }
-
-    private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        var s = text
-        val ell = "…"
-        var w = paint.measureText(s + ell)
-        while (s.isNotEmpty() && w > maxWidth) {
-            s = s.substring(0, s.length - 1)
-            w = paint.measureText(s + ell)
-        }
-        return s + ell
     }
 }
