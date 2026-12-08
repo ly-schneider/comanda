@@ -6,6 +6,7 @@
 declare global {
   var PosBridge:
     | {
+        printImage?: (s: string) => void
         print?: (s: string) => void
         payWithCard?: (p: { amountCents: number; currency: string; reference: string }) => void
         listPrinters?: () => string

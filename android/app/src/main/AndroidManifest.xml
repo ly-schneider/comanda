@@ -43,13 +43,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Keep legacy demo MainActivity accessible (not launcher) -->
-        <activity
-            android:name=".MainActivity"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.Androidpoc" />
-
         <!-- PIN-gated operator surface to point the app at a tenant host at runtime -->
         <activity
             android:name=".DeviceSetupActivity"
