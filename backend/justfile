@@ -2,6 +2,9 @@ set dotenv-filename := ".env.local"
 
 BIN := justfile_directory() / "bin"
 
+# ent, swag and golangci-lint can't read the standard library of a Go newer than go.mod's
+export GOTOOLCHAIN := "go" + `sed -n 's/^go //p' go.mod`
+
 # Default
 default:
     @just --list
@@ -49,7 +52,7 @@ clean:
 # Run linters (pass --fix to auto-fix)
 [group('lint')]
 lint *args: (_go-tool "golangci-lint" "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0")
-    GOTOOLCHAIN=auto GOWORK=off "{{BIN}}/golangci-lint" run {{args}} --timeout=3m --max-issues-per-linter=0 --max-same-issues=0 ./...
+    GOWORK=off "{{BIN}}/golangci-lint" run {{args}} --timeout=3m --max-issues-per-linter=0 --max-same-issues=0 ./...
 
 # Format code
 [group('lint')]
