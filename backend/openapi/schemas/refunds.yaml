@@ -107,6 +107,15 @@ RefundViewLine:
       type: integer
       format: int64
       description: What a refund gives back per unit — zero on a comped order, which collected nothing.
+    refundableCents:
+      type: array
+      items:
+        type: integer
+        format: int64
+      description: >-
+        What refunding 1, 2, … of the remaining units pays back, in that order.
+        A coupon's paid units come back first, so the amounts aren't always
+        refundableUnitCents × quantity.
     boughtQuantity:
       type: integer
     refundedQuantity:

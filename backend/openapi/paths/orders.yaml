@@ -142,6 +142,28 @@ collection:
           application/json:
             schema:
               $ref: "../schemas/common.yaml#/Error"
+      "404":
+        description: "`coupon_not_found`: no coupon with this code."
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+      "409":
+        description: >-
+          The coupon can't be used (`coupon_not_open`: used, expired or cancelled;
+          `coupon_in_use`: another order is paying with it), or the coupon's issuer
+          declined (`member_not_found`, `member_inactive`, `not_redeemable`).
+          Create the order again without `couponCode` to pay the full price.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+      "503":
+        description: "`club_unavailable`: the coupon's issuer didn't answer. Try again, or order without the coupon."
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
 
 discard:
   parameters:

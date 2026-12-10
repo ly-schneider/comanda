@@ -18,11 +18,13 @@ function PluginRow({
   plugin,
   saving,
   onSave,
+  fetchAuth,
 }: {
   tenantId: string
   plugin: TenantPluginState
   saving: boolean
   onSave: (patch: TenantPluginUpdate) => Promise<void>
+  fetchAuth: FetchAuth
 }) {
   const ConfigForm = getPlatformConfigComponent(plugin.key)
 
@@ -46,6 +48,7 @@ function PluginRow({
       {ConfigForm && (
         <ConfigForm
           tenantId={tenantId}
+          fetchAuth={fetchAuth}
           pluginKey={plugin.key}
           config={plugin.config}
           secretsConfiguredAt={plugin.secretsConfiguredAt ?? null}
@@ -134,6 +137,7 @@ export function TenantPluginsCard({ tenantId, fetchAuth }: { tenantId: string; f
               plugin={plugin}
               saving={savingKey === plugin.key}
               onSave={(patch) => save(plugin.key, patch)}
+              fetchAuth={fetchAuth}
             />
           ))
         )}

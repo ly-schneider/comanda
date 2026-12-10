@@ -1,0 +1,149 @@
+CouponItem:
+  type: object
+  required: [productId, quantity]
+  properties:
+    productId:
+      type: string
+    quantity:
+      type: integer
+      minimum: 1
+      description: Units of this product the coupon discounts.
+
+CouponCreate:
+  type: object
+  required: [reference, label, memberId, items]
+  properties:
+    reference:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: Your id for the coupon. The same reference twice is one coupon.
+    memberId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      description: Your id for the member. Comanda sends it back as `member_id` when it books the order.
+    label:
+      type: string
+      minLength: 1
+      maxLength: 60
+      description: Shown next to the free products in the basket and on the order.
+    items:
+      type: array
+      minItems: 1
+      description: Each product once. At most 10 units in total.
+      items:
+        $ref: "#/CouponItem"
+    expiresInMinutes:
+      type: integer
+      minimum: 5
+      maximum: 1440
+      default: 30
+      description: How long the coupon can be used.
+
+Coupon:
+  type: object
+  required: [id, reference, status, label, items, expiresAt, url]
+  properties:
+    id:
+      type: string
+    reference:
+      type: string
+    status:
+      $ref: "#/CouponStatus"
+    label:
+      type: string
+    items:
+      type: array
+      items:
+        $ref: "#/CouponItem"
+    expiresAt:
+      type: string
+      format: date-time
+    url:
+      type: string
+      description: Opens the shop with the free products in the basket. Use it exactly as returned and never log it.
+
+CouponStatus:
+  type: string
+  enum: [open, redeemed, expired, cancelled]
+
+CouponPublicItem:
+  type: object
+  required: [productId, name, quantity]
+  properties:
+    productId:
+      type: string
+    name:
+      type: string
+    image:
+      type: string
+      nullable: true
+    quantity:
+      type: integer
+
+CouponPublic:
+  type: object
+  required: [status, label, percent, items]
+  properties:
+    status:
+      $ref: "#/CouponStatus"
+    label:
+      type: string
+    percent:
+      type: integer
+      description: Percent off each discounted unit. 100 means free.
+    expiresAt:
+      type: string
+      format: date-time
+      nullable: true
+    items:
+      type: array
+      items:
+        $ref: "#/CouponPublicItem"
+
+CouponAdmin:
+  type: object
+  required: [id, status, label, percent, items, uses, createdAt]
+  properties:
+    id:
+      type: string
+    issuer:
+      type: string
+      nullable: true
+      description: The plugin that created the coupon, if any.
+    reference:
+      type: string
+      nullable: true
+    status:
+      $ref: "#/CouponStatus"
+    label:
+      type: string
+    percent:
+      type: integer
+    items:
+      type: array
+      items:
+        $ref: "#/CouponItem"
+    uses:
+      type: integer
+      description: Orders that used the coupon and weren't given up.
+    maxUses:
+      type: integer
+      nullable: true
+    expiresAt:
+      type: string
+      format: date-time
+      nullable: true
+    createdAt:
+      type: string
+      format: date-time
+
+CouponAdminList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/CouponAdmin"

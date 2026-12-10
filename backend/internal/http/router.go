@@ -140,6 +140,11 @@ func NewRouter(
 
 			pub.Post("/claim/{token}/auth", wrapper.VerifyClaimAccess)
 			pub.Get("/claim/{token}", wrapper.GetClaimCampaign)
+
+			// The coupon's code is the secret in its link; creating one needs the
+			// key Comanda made for a plugin's system, checked by the handler.
+			pub.Get("/coupons/code/{code}", wrapper.GetCouponByCode)
+			pub.Post("/coupons", wrapper.CreateCoupon)
 		})
 
 		// ── Device-authenticated routes (blocked when disabled) ──
@@ -241,6 +246,8 @@ func NewRouter(
 			// deposit return, cancel — the same operations POS operators get, on the
 			// staff/ops tier. Arbitrary refunds are gated higher (see the app-admin group).
 			ops.Get("/refunds", wrapper.ListRefunds)
+			ops.Get("/coupons", wrapper.ListCoupons)
+			ops.Post("/coupons/{couponId}/cancel", wrapper.CancelCoupon)
 			ops.Get("/orders/lookup", wrapper.LookupOrders)
 			ops.Get("/orders/{orderId}/refunds", wrapper.GetRefundView)
 			ops.Post("/orders/{orderId}/refunds", wrapper.CreateLineRefund)
@@ -323,6 +330,10 @@ func NewRouter(
 
 			pa.Get("/platform/tenants/{tenantId}/plugins", wrapper.ListTenantPlugins)
 			pa.Put("/platform/tenants/{tenantId}/plugins/{key}", wrapper.UpdateTenantPlugin)
+			pa.Post("/platform/tenants/{tenantId}/plugins/{key}/connection-test", wrapper.TestTenantPluginConnection)
+			pa.Get("/platform/tenants/{tenantId}/integration-keys", wrapper.ListIntegrationKeys)
+			pa.Post("/platform/tenants/{tenantId}/integration-keys", wrapper.CreateIntegrationKey)
+			pa.Post("/platform/tenants/{tenantId}/integration-keys/{keyId}/revoke", wrapper.RevokeIntegrationKey)
 
 			pa.Get("/platform/qa/runs", wrapper.ListQaRuns)
 			pa.Post("/platform/qa/runs", wrapper.CreateQaRun)

@@ -21,6 +21,9 @@ var (
 	ErrUnknownPlugin  = errors.New("plugin: unknown plugin key")
 	ErrPluginDisabled = errors.New("plugin: not enabled for tenant")
 	ErrNoPaymentHook  = errors.New("plugin: does not implement PaymentHook")
+	ErrNoRefundHook   = errors.New("plugin: does not implement RefundHook")
+	ErrNoCouponBooker = errors.New("plugin: does not implement CouponBooker")
+	ErrNoConnection   = errors.New("plugin: has no connection to test")
 )
 
 const enabledCacheTTL = 5 * time.Second
@@ -39,7 +42,8 @@ type TenantPluginState struct {
 	SecretsConfiguredAt *time.Time
 }
 
-// Nil fields are left unchanged; a non-nil Secrets map replaces stored secrets wholesale.
+// Nil fields are left unchanged. Secrets are merged into the stored ones; an
+// empty value keeps what is stored.
 type UpdateInput struct {
 	Enabled *bool
 	Config  json.RawMessage
@@ -49,6 +53,13 @@ type UpdateInput struct {
 type Service interface {
 	Enabled(ctx context.Context, key string) (bool, error)
 	PaymentHook(ctx context.Context, key string) (PaymentHook, error)
+	RefundHook(ctx context.Context, key string) (RefundHook, error)
+	// CouponBooker is the enabled plugin that issued a coupon, when it books
+	// orders that use its coupons.
+	CouponBooker(ctx context.Context, key string) (CouponBooker, error)
+	ConnectionTester(key string) (ConnectionTester, error)
+	// Has says whether a plugin with this key is registered.
+	Has(key string) bool
 	RequirePlugin(key string) func(http.Handler) http.Handler
 	ListPublic(ctx context.Context) ([]PublicPlugin, error)
 	Config(ctx context.Context, key string) (json.RawMessage, error)
@@ -124,6 +135,59 @@ func (s *service) Enabled(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *service) PaymentHook(ctx context.Context, key string) (PaymentHook, error) {
+	p, err := s.enabledPlugin(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	hook, ok := p.(PaymentHook)
+	if !ok {
+		return nil, ErrNoPaymentHook
+	}
+	return hook, nil
+}
+
+func (s *service) RefundHook(ctx context.Context, key string) (RefundHook, error) {
+	p, err := s.enabledPlugin(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	hook, ok := p.(RefundHook)
+	if !ok {
+		return nil, ErrNoRefundHook
+	}
+	return hook, nil
+}
+
+func (s *service) CouponBooker(ctx context.Context, key string) (CouponBooker, error) {
+	p, err := s.enabledPlugin(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	b, ok := p.(CouponBooker)
+	if !ok {
+		return nil, ErrNoCouponBooker
+	}
+	return b, nil
+}
+
+func (s *service) Has(key string) bool {
+	_, ok := s.registry[key]
+	return ok
+}
+
+func (s *service) ConnectionTester(key string) (ConnectionTester, error) {
+	p, ok := s.registry[key]
+	if !ok {
+		return nil, ErrUnknownPlugin
+	}
+	t, ok := p.(ConnectionTester)
+	if !ok {
+		return nil, ErrNoConnection
+	}
+	return t, nil
+}
+
+func (s *service) enabledPlugin(ctx context.Context, key string) (Plugin, error) {
 	p, ok := s.registry[key]
 	if !ok {
 		return nil, ErrUnknownPlugin
@@ -135,11 +199,7 @@ func (s *service) PaymentHook(ctx context.Context, key string) (PaymentHook, err
 	if !enabled {
 		return nil, ErrPluginDisabled
 	}
-	hook, ok := p.(PaymentHook)
-	if !ok {
-		return nil, ErrNoPaymentHook
-	}
-	return hook, nil
+	return p, nil
 }
 
 func (s *service) RequirePlugin(key string) func(http.Handler) http.Handler {
@@ -210,10 +270,14 @@ func (s *service) Secrets(ctx context.Context, key string) (map[string]string, e
 	if row.SecretsEnc == nil || len(*row.SecretsEnc) == 0 {
 		return map[string]string{}, nil
 	}
+	return s.decryptSecrets(string(*row.SecretsEnc))
+}
+
+func (s *service) decryptSecrets(blob string) (map[string]string, error) {
 	if s.enc == nil {
 		return nil, errors.New("plugin: encryptor not configured")
 	}
-	plaintext, err := s.enc.DecryptString(string(*row.SecretsEnc))
+	plaintext, err := s.enc.DecryptString(blob)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +344,18 @@ func (s *service) SetForTenant(ctx context.Context, tenantID, key string, in Upd
 		up.Config = json.RawMessage("{}")
 	}
 	if in.Secrets != nil {
-		blob, err := s.encryptSecrets(in.Secrets)
+		merged := map[string]string{}
+		if existing != nil && existing.SecretsEnc != nil && len(*existing.SecretsEnc) > 0 {
+			if merged, err = s.decryptSecrets(string(*existing.SecretsEnc)); err != nil {
+				return TenantPluginState{}, err
+			}
+		}
+		for k, v := range in.Secrets {
+			if v != "" {
+				merged[k] = v
+			}
+		}
+		blob, err := s.encryptSecrets(merged)
 		if err != nil {
 			return TenantPluginState{}, err
 		}

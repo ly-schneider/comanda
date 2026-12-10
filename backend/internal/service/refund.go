@@ -15,6 +15,7 @@ import (
 	"backend/internal/generated/ent/refund"
 	"backend/internal/inventory"
 	"backend/internal/payment"
+	"backend/internal/plugin"
 	"backend/internal/qrsign"
 	"backend/internal/repository"
 
@@ -90,10 +91,12 @@ type DepositReturnInput struct {
 type RefundViewLine struct {
 	Line                *ent.OrderLine
 	RefundableUnitCents int64
-	BoughtQuantity      int
-	RefundedQuantity    int
-	RefundableQty       int
-	Redeemed            bool
+	// RefundableCents[q-1] is what refunding q more units pays back.
+	RefundableCents  []int64
+	BoughtQuantity   int
+	RefundedQuantity int
+	RefundableQty    int
+	Redeemed         bool
 }
 
 // RefundViewDeposit is a returnable deposit line with its return accounting.
@@ -125,6 +128,7 @@ type refundService struct {
 	providers    RefundProviderResolver
 	qrKeys       QRKeyService
 	inventoryHub inventory.Publisher
+	plugins      plugin.Service
 	logger       *zap.Logger
 }
 
@@ -135,6 +139,7 @@ func NewRefundService(
 	providers RefundProviderResolver,
 	qrKeys QRKeyService,
 	inventoryHub inventory.Publisher,
+	plugins plugin.Service,
 	logger *zap.Logger,
 ) RefundService {
 	return &refundService{
@@ -144,6 +149,7 @@ func NewRefundService(
 		providers:    providers,
 		qrKeys:       qrKeys,
 		inventoryHub: inventoryHub,
+		plugins:      plugins,
 		logger:       logger,
 	}
 }
@@ -192,7 +198,8 @@ func (s *refundService) GetRefundView(ctx context.Context, orderID string) (*Ref
 		}
 		viewLines = append(viewLines, RefundViewLine{
 			Line:                l,
-			RefundableUnitCents: refundUnitPrice(ord, l),
+			RefundableUnitCents: refundLineCents(ord, l, refunded, 1),
+			RefundableCents:     refundableCents(ord, l, refunded, refundable),
 			BoughtQuantity:      l.Quantity,
 			RefundedQuantity:    refunded,
 			RefundableQty:       refundable,
@@ -281,7 +288,7 @@ func (s *refundService) RefundLines(ctx context.Context, in RefundLinesInput) (*
 		if err := validateRefundLineQty(line.Quantity, refundedQty[rl.OrderLineID]+added[rl.OrderLineID], rl.Quantity); err != nil {
 			return nil, err
 		}
-		lineAmount := refundUnitPrice(ord, line) * int64(rl.Quantity)
+		lineAmount := refundLineCents(ord, line, refundedQty[rl.OrderLineID]+added[rl.OrderLineID], rl.Quantity)
 		amount += lineAmount
 		added[rl.OrderLineID] += rl.Quantity
 		lineSpecs = append(lineSpecs, refundLineSpec{
@@ -370,7 +377,7 @@ func (s *refundService) CancelOrder(ctx context.Context, in CancelOrderInput) (*
 			productType: productTypeOf(l),
 			lineType:    l.LineType,
 			quantity:    remaining,
-			amountCents: refundUnitPrice(ord, l) * int64(remaining),
+			amountCents: refundLineCents(ord, l, refundedQty[l.ID], remaining),
 		})
 	}
 
@@ -629,6 +636,12 @@ func (s *refundService) commitRefund(
 	case qrKeep:
 	}
 
+	// Before any money moves: a plugin that can't record the return fails the
+	// refund instead of leaving the provider's refund without a record.
+	if err := s.releasePluginBenefits(ctx, ord, newStatus == order.StatusCancelled, newRefundedQty); err != nil {
+		return nil, err
+	}
+
 	if method == refund.MethodTwint && amountCents > 0 {
 		if ord.PayrexxTransactionID == nil {
 			return nil, fmt.Errorf("twint refund requires a payrexx transaction id")
@@ -650,6 +663,69 @@ func (s *refundService) commitRefund(
 	}
 	created.Status = refund.StatusSucceeded
 	return created, nil
+}
+
+// releasePluginBenefits tells every plugin that paid for the order or issued
+// one of its coupons that units came back, so a comped item returns to the
+// budget it was drawn from. A plugin that is gone, disabled or has no
+// RefundHook is skipped.
+func (s *refundService) releasePluginBenefits(ctx context.Context, ord *ent.Order, cancelled bool, refundedQty map[string]int) error {
+	if s.plugins == nil {
+		return nil
+	}
+	in := plugin.RefundedOrder{Cancelled: cancelled, RefundedUnits: guestUnitsReturned(ord, refundedQty)}
+	for _, key := range orderPlugins(ord) {
+		hook, err := s.plugins.RefundHook(ctx, key)
+		if errors.Is(err, plugin.ErrNoRefundHook) || errors.Is(err, plugin.ErrPluginDisabled) || errors.Is(err, plugin.ErrUnknownPlugin) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("plugin %s refund hook: %w", key, err)
+		}
+		if err := hook.OnOrderRefunded(ctx, ord, in); err != nil {
+			return fmt.Errorf("plugin %s refund hook: %w", key, err)
+		}
+	}
+	return nil
+}
+
+// guestUnitsReturned keeps the lines a guest actually picked: a deposit moving
+// back is not the comped item coming back, and a bundle's components are
+// counted through their parent.
+func guestUnitsReturned(ord *ent.Order, refundedQty map[string]int) map[string]int {
+	out := make(map[string]int, len(refundedQty))
+	for _, l := range ord.Edges.Lines {
+		if l.LineType == orderline.LineTypeDeposit || l.ParentLineID != nil {
+			continue
+		}
+		if qty := refundedQty[l.ID]; qty > 0 {
+			out[l.ID] = qty
+		}
+	}
+	return out
+}
+
+// orderPlugins lists the plugins a payment carried and the issuers of the
+// coupons on the order's lines.
+func orderPlugins(ord *ent.Order) []string {
+	var keys []string
+	seen := make(map[string]bool)
+	add := func(key *string) {
+		if key == nil || *key == "" || seen[*key] {
+			return
+		}
+		seen[*key] = true
+		keys = append(keys, *key)
+	}
+	for _, p := range ord.Edges.Payments {
+		add(p.PluginKey)
+	}
+	for _, l := range ord.Edges.Lines {
+		if c := l.Edges.Coupon; c != nil {
+			add(c.Issuer)
+		}
+	}
+	return keys
 }
 
 func (s *refundService) loadRefundableOrder(ctx context.Context, orderID string) (*ent.Order, error) {
@@ -907,6 +983,23 @@ func refundUnitPrice(ord *ent.Order, line *ent.OrderLine) int64 {
 		return 0
 	}
 	return line.UnitPriceCents
+}
+
+func refundableCents(ord *ent.Order, line *ent.OrderLine, already, refundable int) []int64 {
+	out := make([]int64, refundable)
+	for q := 1; q <= refundable; q++ {
+		out[q-1] = refundLineCents(ord, line, already, q)
+	}
+	return out
+}
+
+// refundLineCents is what refunding qty more units of a line pays back after
+// already units: the paid units first, then the discounted ones.
+func refundLineCents(ord *ent.Order, line *ent.OrderLine, already, qty int) int64 {
+	if gratisOrder(ord) {
+		return 0
+	}
+	return LineRefundCents(line, already, qty)
 }
 
 func unitsOutstanding(ord *ent.Order, refundedQty map[string]int) int {

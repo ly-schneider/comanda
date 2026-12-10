@@ -63,8 +63,9 @@ PaymentCreate:
     plugin:
       $ref: "#/PluginPaymentInfo"
       description: |
-        Required for gratis_plugin; optional on cash/card/twint for mixed carts
-        (partial plugin redemption + paid remainder). Validated by the plugin's PaymentHook.
+        Plugin that pays the order (validated by its PaymentHook). Required for
+        gratis_plugin, except on an order a coupon made free (total 0), which is
+        settled without a plugin.
 
 PluginPaymentInfo:
   type: object

@@ -206,13 +206,29 @@ func (h *Handlers) CreateOrder(w http.ResponseWriter, r *http.Request, params ge
 
 	apiOrder := toAPIOrder(prep.Order)
 
+	// A coupon from its link: its issuer books first, then the discount lands
+	// on the lines. A refusal rolls the whole order back.
+	if body.CouponCode != nil && *body.CouponCode != "" && origin == order.OriginShop {
+		applied, err := h.coupons.UseCode(ctx, *body.CouponCode, prep.OrderID)
+		if err != nil {
+			if claimedID != nil {
+				_ = h.idempotency.Discard(ctx, *claimedID)
+			}
+			writeCouponUseError(w, err)
+			return
+		}
+		apiOrder.TotalCents = applied.TotalCents
+		apiOrder.DiscountCents = &applied.DiscountCents
+	}
+
 	if claimedID != nil {
 		respMap := map[string]any{
-			"id":         apiOrder.Id,
-			"status":     string(apiOrder.Status),
-			"totalCents": apiOrder.TotalCents,
-			"createdAt":  apiOrder.CreatedAt.Format(time.RFC3339),
-			"origin":     string(apiOrder.Origin),
+			"id":            apiOrder.Id,
+			"status":        string(apiOrder.Status),
+			"totalCents":    apiOrder.TotalCents,
+			"discountCents": apiOrder.DiscountCents,
+			"createdAt":     apiOrder.CreatedAt.Format(time.RFC3339),
+			"origin":        string(apiOrder.Origin),
 		}
 		if err := h.idempotency.FillResponse(ctx, *claimedID, respMap); err != nil {
 			h.logger.Warn("failed to fill idempotent order response", zap.Error(err))
@@ -471,7 +487,24 @@ func (h *Handlers) CreateOrderPayment(w http.ResponseWriter, r *http.Request, or
 		pluginOrder = o
 		pluginKey = &body.Plugin.Key
 	} else if body.Method == generated.GratisPlugin {
-		writeError(w, http.StatusBadRequest, "plugin_required", "gratis_plugin requires a plugin field")
+		// A coupon can leave nothing to pay; such an order is settled without a
+		// plugin and without a payment provider.
+		o, err := h.orders.GetByID(ctx, id)
+		if err != nil {
+			writeEntError(w, err)
+			return
+		}
+		if o.TotalCents != 0 {
+			writeError(w, http.StatusBadRequest, "plugin_required", "gratis_plugin requires a plugin field")
+			return
+		}
+		if err := h.payments.MarkOrderPaidFree(ctx, id); err != nil {
+			writeError(w, http.StatusBadRequest, "payment_failed", err.Error())
+			return
+		}
+		resp := map[string]any{"orderId": id, "method": "gratis_plugin"}
+		cachePaymentResponse(resp)
+		response.WriteJSON(w, http.StatusCreated, resp)
 		return
 	}
 
@@ -566,6 +599,18 @@ func (h *Handlers) CreateOrderPayment(w http.ResponseWriter, r *http.Request, or
 		returnURL := ""
 		if body.ReturnUrl != nil {
 			returnURL = *body.ReturnUrl
+		}
+
+		// Everything free with a coupon: nothing to pay, no provider.
+		if o.TotalCents == 0 {
+			if err := h.payments.MarkOrderPaidFree(ctx, id); err != nil {
+				writeError(w, http.StatusBadRequest, "payment_failed", err.Error())
+				return
+			}
+			resp := map[string]any{"orderId": id, "method": "twint", "redirectUrl": returnURL}
+			cachePaymentResponse(resp)
+			response.WriteJSON(w, http.StatusCreated, resp)
+			return
 		}
 
 		if !h.payments.IsPaymentConfigured(ctx) {
@@ -688,4 +733,23 @@ func (h *Handlers) ListEvents(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	response.WriteJSON(w, http.StatusOK, generated.EventList{Items: items})
+}
+
+// writeCouponUseError answers why a coupon couldn't be used on an order.
+func writeCouponUseError(w http.ResponseWriter, err error) {
+	var refusal *plugin.RefusalError
+	switch {
+	case errors.As(err, &refusal):
+		writeError(w, refusal.Status, refusal.Code, refusal.Message)
+	case errors.Is(err, service.ErrCouponNotFound):
+		writeError(w, http.StatusNotFound, "coupon_not_found", "Coupon not found")
+	case errors.Is(err, service.ErrCouponInUse):
+		writeError(w, http.StatusConflict, "coupon_in_use", "Another order is paying with this coupon")
+	case errors.Is(err, service.ErrCouponNotOpen):
+		writeError(w, http.StatusConflict, "coupon_not_open", "The coupon is used, expired or cancelled")
+	case errors.Is(err, service.ErrCouponNotApplicable):
+		writeError(w, http.StatusConflict, "coupon_not_applicable", "Nothing in the basket is discounted by this coupon")
+	default:
+		writeEntError(w, err)
+	}
 }

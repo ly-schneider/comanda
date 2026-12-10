@@ -10,12 +10,17 @@ export interface CheckoutItem {
 export interface CreateOrderRequest {
   items: CheckoutItem[]
   contactEmail?: string
+  // From a coupon's link. The server applies the discount and, for a club's
+  // coupon, books with the club first; it may decline.
+  couponCode?: string
 }
 
 export interface CreateOrderResponse {
   id: string
   status: string
+  // After discounts, deposits included.
   totalCents: number
+  discountCents?: number
 }
 
 export interface InitiatePaymentRequest {

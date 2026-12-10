@@ -27,10 +27,10 @@ ON CONFLICT (id) DO UPDATE SET
   font_key = EXCLUDED.font_key,
   radius_key = EXCLUDED.radius_key;
 
--- club100 enabled for the dev tenant; Elvanto secrets set via platform-admin.
+-- club100 enabled for the dev tenant; the club's URL and API key are set via platform-admin.
 INSERT INTO tenant_plugin (id, tenant_id, plugin_key, enabled, config) VALUES (
   'tplg_seed100', 'tenant_seed1', 'club100', true,
-  '{"maxRedemptions":2,"freeProductIds":["prd_______11","prd_______12"]}'
+  '{}'
 )
 ON CONFLICT (tenant_id, plugin_key) DO UPDATE SET
   enabled = EXCLUDED.enabled,

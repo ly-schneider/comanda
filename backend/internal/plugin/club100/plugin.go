@@ -2,10 +2,11 @@ package club100
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"sync"
+	"time"
 
 	"backend/internal/auth"
+	"backend/internal/database"
 	"backend/internal/generated/api/generated"
 	"backend/internal/generated/ent"
 	"backend/internal/plugin"
@@ -21,7 +22,7 @@ type Plugin struct {
 }
 
 // runtime is filled by Module's fx.Invoke at startup and read at request time,
-// so the same registry instance can implement PaymentHook without its deps.
+// so the same registry instance can implement the hooks without its deps.
 type runtime struct {
 	svc    Service
 	logger *zap.Logger
@@ -32,20 +33,20 @@ func New() *Plugin {
 }
 
 func (p *Plugin) Key() string  { return Key }
-func (p *Plugin) Name() string { return "100 Club" }
+func (p *Plugin) Name() string { return "100er Club" }
 
 func (p *Plugin) Module() fx.Option {
 	return fx.Options(
 		fx.Provide(
-			func(logger *zap.Logger) ElvantoSearcher { return NewElvantoClient(logger) },
-			func(p *repository.ProductRepository) ProductLookup { return p },
-			NewRedemptionRepository,
+			NewClub,
+			NewBookingRepository,
 			NewService,
 		),
 		fx.Invoke(func(s Service, logger *zap.Logger) {
 			p.rt.svc = s
 			p.rt.logger = logger
 		}),
+		fx.Invoke(startBackground),
 	)
 }
 
@@ -56,61 +57,96 @@ func (p *Plugin) Routes(wrapper *generated.ServerInterfaceWrapper, mw plugin.Mid
 		r.Group(func(gr chi.Router) {
 			gr.Use(mw.RequireEnabled)
 			gr.Use(mw.RequireDevice(auth.DeviceTypePOS))
-			gr.Get("/people", w.Club100ListPeople)
-			gr.Get("/remaining/{elvantoPersonId}", w.Club100GetRemaining)
-		})
-		r.Group(func(gr chi.Router) {
-			gr.Use(mw.RequireAuth())
-			gr.Use(mw.RequireTenantRole(auth.TierAppAdmin))
-			gr.Use(mw.CSRF)
-			gr.Get("/settings", w.Club100GetSettings)
-			gr.Put("/settings", w.Club100UpdateSettings)
+			gr.Post("/redeemable", w.Club100CheckRedeemable)
+			gr.Post("/orders/{orderId}/booking", w.Club100BookOrder)
+			gr.Delete("/orders/{orderId}/booking", w.Club100RemoveBooking)
 		})
 	}
 }
 
-type paymentData struct {
-	ElvantoPersonID   string `json:"elvantoPersonId"`
-	ElvantoPersonName string `json:"elvantoPersonName"`
-	FreeQuantity      int    `json:"freeQuantity"`
+func (p *Plugin) OnOrderRefunded(ctx context.Context, order *ent.Order, in plugin.RefundedOrder) error {
+	return p.rt.svc.OnOrderRefunded(ctx, order, in)
 }
 
-func parsePaymentData(data json.RawMessage) (paymentData, error) {
-	var pd paymentData
-	if err := json.Unmarshal(data, &pd); err != nil {
-		return pd, fmt.Errorf("invalid club100 payment data")
-	}
-	if pd.ElvantoPersonID == "" {
-		return pd, fmt.Errorf("missing club100 member")
-	}
-	if pd.FreeQuantity <= 0 {
-		return pd, fmt.Errorf("free quantity must be positive")
-	}
-	return pd, nil
+// BookCouponOrder books a shop order that uses a coupon the club created.
+func (p *Plugin) BookCouponOrder(ctx context.Context, c *ent.Coupon, order *ent.Order, units map[string]int) error {
+	return p.rt.svc.BookCouponOrder(ctx, c, order, units)
 }
 
-func (p *Plugin) ValidatePayment(ctx context.Context, order *ent.Order, data json.RawMessage) error {
-	pd, err := parsePaymentData(data)
-	if err != nil {
-		return err
-	}
-	if err := p.rt.svc.ValidateOrderForRedemption(ctx, order.ID); err != nil {
-		return err
-	}
-	remaining, _, err := p.rt.svc.GetRemainingRedemptions(ctx, pd.ElvantoPersonID)
-	if err != nil {
-		return err
-	}
-	if remaining < pd.FreeQuantity {
-		return fmt.Errorf("insufficient remaining redemptions: have %d, need %d", remaining, pd.FreeQuantity)
-	}
-	return nil
+func (p *Plugin) TestConnection(ctx context.Context) plugin.ConnectionTestResult {
+	return p.rt.svc.TestConnection(ctx)
 }
 
-func (p *Plugin) OnPaymentRecorded(ctx context.Context, order *ent.Order, _ string, data json.RawMessage) error {
-	pd, err := parsePaymentData(data)
-	if err != nil {
-		return err
+const (
+	backgroundInterval = 30 * time.Second
+	// A booked order still unpaid after this long is checked: gone or cancelled
+	// means the member never paid, and the club gets its credit back.
+	abandonAfter = 10 * time.Minute
+	batchLimit   = 500
+)
+
+// startBackground returns credit for abandoned bookings and sends pending
+// refunds to the club until it confirms them. It enumerates across tenants on
+// the privileged client and does each tenant's work in its own tenant tx.
+func startBackground(lc fx.Lifecycle, priv *database.PrivilegedClient, appDB *database.AppClient, bookings BookingRepository, svc Service, logger *zap.Logger) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+
+	pass := func() {
+		now := time.Now()
+		stale, err := bookings.ListStale(ctx, priv.Client, now.Add(-abandonAfter), batchLimit)
+		if err != nil {
+			logger.Warn("club100: list stale bookings failed", zap.Error(err))
+		}
+		for _, b := range stale {
+			if err := repository.RunInTenantTx(ctx, appDB.DB, b.TenantID, func(tctx context.Context) error {
+				return svc.ReleaseIfAbandoned(tctx, b.ID)
+			}); err != nil {
+				logger.Warn("club100: release abandoned booking failed", zap.String("bookingId", b.ID), zap.Error(err))
+			}
+		}
+
+		due, err := bookings.ListDueRefunds(ctx, priv.Client, now, batchLimit)
+		if err != nil {
+			logger.Warn("club100: list due refunds failed", zap.Error(err))
+			return
+		}
+		tenants := map[string]bool{}
+		for _, b := range due {
+			if tenants[b.TenantID] {
+				continue
+			}
+			tenants[b.TenantID] = true
+			if err := repository.RunInTenantTx(ctx, appDB.DB, b.TenantID, func(tctx context.Context) error {
+				return svc.SendRefunds(tctx, now)
+			}); err != nil {
+				logger.Warn("club100: send refunds failed", zap.String("tenantId", b.TenantID), zap.Error(err))
+			}
+		}
 	}
-	return p.rt.svc.RecordRedemption(ctx, pd.ElvantoPersonID, pd.ElvantoPersonName, order.ID, pd.FreeQuantity)
+
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ticker := time.NewTicker(backgroundInterval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						pass()
+					}
+				}
+			}()
+			return nil
+		},
+		OnStop: func(context.Context) error {
+			cancel()
+			wg.Wait()
+			return nil
+		},
+	})
 }

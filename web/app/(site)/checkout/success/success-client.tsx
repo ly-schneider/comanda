@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useCart } from "@/contexts/cart-context"
 import { getPaymentStatus } from "@/lib/api/payments"
+import { clearCoupon } from "@/lib/coupon-storage"
 import { addOrder } from "@/lib/orders-storage"
 
 export default function CheckoutSuccessClient() {
@@ -37,6 +38,7 @@ export default function CheckoutSuccessClient() {
           clearedRef.current = true
           addOrder(orderIdParam)
           clearCart()
+          clearCoupon()
         }
         try {
           sessionStorage.removeItem("comanda.pending_order")
@@ -55,6 +57,7 @@ export default function CheckoutSuccessClient() {
               clearedRef.current = true
               addOrder(parsed.orderId)
               clearCart()
+              clearCoupon()
             }
             sessionStorage.removeItem("comanda.pending_order")
             setLoading(false)

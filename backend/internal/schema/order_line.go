@@ -56,6 +56,15 @@ func (OrderLine) Fields() []ent.Field {
 			MaxLen(20).
 			Optional().
 			Nillable(),
+		// A coupon discounts discounted_units of this line by the same amount
+		// each; discount_cents is the total. Refunds return the paid units first.
+		field.Int("discounted_units").
+			Default(0),
+		field.Int64("discount_cents").
+			Default(0),
+		field.String("coupon_id").MaxLen(12).
+			Optional().
+			Nillable(),
 	}
 }
 
@@ -86,6 +95,9 @@ func (OrderLine) Edges() []ent.Edge {
 			Field("variant_id").
 			Unique(),
 		edge.To("redemption", OrderLineRedemption.Type).
+			Unique(),
+		edge.To("coupon", Coupon.Type).
+			Field("coupon_id").
 			Unique(),
 		edge.To("inventory_ledger_entries", InventoryLedger.Type),
 		edge.To("refund_lines", RefundLine.Type),

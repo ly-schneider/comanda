@@ -44,3 +44,20 @@ func TestBuildReceiptItemsKeepsConfigChildren(t *testing.T) {
 		t.Fatalf("config child must stay title-only (no price), got %+v", items[0].Children[0])
 	}
 }
+
+func TestReceiptShowsACouponDiscountUnderItsLine(t *testing.T) {
+	coupon := "c1"
+	burger := &ent.OrderLine{ID: "l1", Title: "Burger", Quantity: 2, UnitPriceCents: 1200, LineType: orderline.LineTypeSimple,
+		DiscountedUnits: 1, DiscountCents: 1200, CouponID: &coupon}
+	items := buildReceiptItems([]*ent.OrderLine{burger})
+	if len(items) != 1 || len(items[0].Children) != 1 {
+		t.Fatalf("expected one line with a discount child, got %+v", items)
+	}
+	d := items[0].Children[0]
+	if d.Title != "Rabatt" || d.Quantity != 1 || d.Cents != -1200 {
+		t.Fatalf("unexpected discount line %+v", d)
+	}
+	if got := formatCHF(-50); got != "CHF -0.50" {
+		t.Fatalf("formatCHF(-50) = %q", got)
+	}
+}

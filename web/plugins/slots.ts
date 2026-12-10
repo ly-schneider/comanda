@@ -9,15 +9,23 @@ export type PluginSlotName =
   | "device.pairing.actions"
   | "platform.plugin.config"
 
+// A discount a plugin booked on the server for the pending checkout order. From
+// then on the POS charges the server's total.
 export type PluginDiscount = {
   pluginKey: string
   label: string
-  amountCents: number
-  paymentData: unknown
+  discountCents: number
+  // Deposits included. Zero means nothing is left to pay.
+  totalCents: number
+  // Takes the discount off the order again and returns the full total.
+  remove: () => Promise<number>
 }
 
 export type PosGratisActionsCtx = {
   cartItems: CartItem[]
+  // The pending order the checkout holds, so a plugin can book against it
+  // before any money is taken.
+  orderId?: string
   applyDiscount: (discount: PluginDiscount | null) => void
 }
 
@@ -33,8 +41,12 @@ export type DevicePairingActionsCtx = {
   deviceType: "POS" | "STATION"
 }
 
+export type PlatformFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
 export type PlatformPluginConfigProps = {
   tenantId: string
+  // The platform admin's authenticated fetch, for the plugin's own platform calls.
+  fetchAuth: PlatformFetch
   pluginKey: string
   config: Record<string, unknown>
   secretsConfiguredAt: string | null

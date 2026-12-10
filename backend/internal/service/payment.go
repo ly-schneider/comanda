@@ -53,6 +53,8 @@ type PaymentService interface {
 	TryReconcilePendingOrder(ctx context.Context, orderID string) (ReconcileResult, error)
 	// MarkOrderPaidDev marks an order as paid in dev mode (no Payrexx gateway/transaction IDs).
 	MarkOrderPaidDev(ctx context.Context, orderID string) error
+	// MarkOrderPaidFree settles a shop order with nothing to pay.
+	MarkOrderPaidFree(ctx context.Context, orderID string) error
 	// FindPendingOrderByAttemptID finds a pending order by payment attempt ID.
 	FindPendingOrderByAttemptID(ctx context.Context, attemptID string) (*ent.Order, error)
 	// SetOrderAttemptID sets the payment attempt ID on an order.
@@ -313,7 +315,6 @@ func (s *paymentService) PrepareAndCreateOrder(ctx context.Context, in CreateChe
 	for _, p := range products {
 		productMap[p.ID] = p
 	}
-
 	variantByItem := make(map[int]*ent.ProductVariant, len(in.Items))
 	for i, it := range in.Items {
 		p, ok := productMap[it.ProductID]
@@ -880,6 +881,32 @@ func (s *paymentService) MarkOrderPaidDev(ctx context.Context, orderID string) e
 	return nil
 }
 
+// MarkOrderPaidFree settles a shop order with nothing to pay (all products
+// free with a coupon) without a payment provider.
+func (s *paymentService) MarkOrderPaidFree(ctx context.Context, orderID string) error {
+	if err := s.orderRepo.LockByID(ctx, orderID); err != nil {
+		return err
+	}
+	ord, err := s.orderRepo.GetByID(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	if ord.Status != order.StatusPending || ord.TotalCents != 0 {
+		return fmt.Errorf("%w: order %s is not a pending order without amount", ErrOrderNotPending, orderID)
+	}
+	now := time.Now()
+	if _, err := s.orderPaymentRepo.Create(ctx, ord.ID, orderpayment.MethodGRATIS_PLUGIN, 0, now, nil); err != nil {
+		return fmt.Errorf("create order payment: %w", err)
+	}
+	if err := s.orderRepo.UpdateStatus(ctx, orderID, order.StatusPaid); err != nil {
+		return err
+	}
+	if ord.ContactEmail != nil && *ord.ContactEmail != "" {
+		go s.sendReceipt(ctx, ord.ID, *ord.ContactEmail, 0, now, "Gutschein")
+	}
+	return nil
+}
+
 func (s *paymentService) FindPendingOrderByAttemptID(ctx context.Context, attemptID string) (*ent.Order, error) {
 	if attemptID == "" {
 		return nil, fmt.Errorf("missing attempt id")
@@ -1286,11 +1313,19 @@ func buildReceiptItems(lines []*ent.OrderLine) []ReceiptLineItem {
 
 	items := make([]ReceiptLineItem, 0, len(roots))
 	for _, r := range roots {
+		children := childrenByParent[r.ID]
+		if r.DiscountedUnits > 0 {
+			children = append(children, ReceiptLineItem{
+				Title:    "Rabatt",
+				Quantity: r.DiscountedUnits,
+				Cents:    -(r.DiscountCents / int64(r.DiscountedUnits)),
+			})
+		}
 		items = append(items, ReceiptLineItem{
 			Title:    displayTitle(r.Title, r.VariantValue),
 			Quantity: r.Quantity,
 			Cents:    r.UnitPriceCents,
-			Children: childrenByParent[r.ID],
+			Children: children,
 		})
 	}
 	return items

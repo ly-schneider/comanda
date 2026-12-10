@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useRef } from "react"
 import { useCart } from "@/contexts/cart-context"
 import { getPaymentStatus } from "@/lib/api/payments"
+import { clearCoupon } from "@/lib/coupon-storage"
 import { addOrder } from "@/lib/orders-storage"
 
 // Confirmation can lag well past the moment the customer lands back here.
@@ -60,6 +61,7 @@ export default function PaymentNextClient() {
         clearedRef.current = true
         addOrder(orderId)
         clearCart()
+        clearCoupon()
       }
       try {
         sessionStorage.removeItem("comanda.pending_order")

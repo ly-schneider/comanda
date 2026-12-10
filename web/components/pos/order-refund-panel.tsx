@@ -459,7 +459,10 @@ function PosLineRefundSection({
   }, [orderLines, view.deposits])
 
   const selected = refundable.map((l) => ({ line: l, q: qty[l.orderLineId] ?? 0 })).filter((x) => x.q > 0)
-  const productCents = selected.reduce((s, x) => s + x.line.refundableUnitCents * x.q, 0)
+  const productCents = selected.reduce(
+    (s, x) => s + (x.line.refundableCents?.[x.q - 1] ?? x.line.refundableUnitCents * x.q),
+    0
+  )
   const depositCents = selected.reduce((s, x) => {
     const dep = depositByParent[x.line.orderLineId]
     if (!dep) return s

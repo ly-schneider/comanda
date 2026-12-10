@@ -212,7 +212,8 @@ func (r *orderRepo) GetByIDWithRelations(ctx context.Context, id string) (*ent.O
 				WithChildLines(func(cq *ent.OrderLineQuery) {
 					cq.WithProduct().WithRedemption()
 				}).
-				WithRedemption()
+				WithRedemption().
+				WithCoupon()
 		}).
 		Only(ctx)
 	if err != nil {

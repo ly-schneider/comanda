@@ -176,6 +176,14 @@ func toAPIOrder(e *ent.Order) generated.Order {
 		QrPayload:            e.QrPayload,
 	}
 
+	var discount int64
+	for _, l := range e.Edges.Lines {
+		discount += l.DiscountCents
+	}
+	if discount > 0 {
+		o.DiscountCents = &discount
+	}
+
 	// ContactEmail: *string in ent -> *openapi_types.Email in API
 	if e.ContactEmail != nil {
 		o.ContactEmail = (*openapi_types.Email)(e.ContactEmail)
@@ -225,6 +233,15 @@ func toAPIOrderLine(e *ent.OrderLine) generated.OrderLine {
 	if e.Edges.Product != nil {
 		ol.ProductImage = e.Edges.Product.Image
 		ol.ProductDescription = e.Edges.Product.Description
+	}
+
+	if e.DiscountedUnits > 0 {
+		ol.DiscountedUnits = &e.DiscountedUnits
+		ol.DiscountCents = &e.DiscountCents
+		ol.CouponId = e.CouponID
+		if c := e.Edges.Coupon; c != nil {
+			ol.CouponLabel = &c.Label
+		}
 	}
 
 	// Map Redemption edge if loaded.

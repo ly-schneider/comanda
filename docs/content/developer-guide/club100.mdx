@@ -1,0 +1,83 @@
+---
+title: 100er Club
+description: Wie Comanda an der Kasse und im Shop mit dem System des 100er Club spricht.
+---
+
+Der 100er Club führt seine Mitglieder, ihr Guthaben und die Gratis-Produkte in einem eigenen System.
+Comanda fragt es bei jedem Scan und bucht dort, bevor bezahlt wird; selbst zählt Comanda nichts. Der
+Vertrag ist die Spezifikation «100er Club API for Comanda». Code: `backend/internal/plugin/club100/`
+und `web/plugins/club100/`.
+
+## Einrichten
+
+Im Plattform-Admin beim Tenant das Plugin «100er Club» einschalten:
+
+- **Adresse** des Clubs (`config.baseUrl`): Comanda hängt `/comanda/redeemable`, `/comanda/redeem`
+  und `/comanda/refunds` an; nur https, `localhost` nur in der Entwicklung.
+- **API-Schlüssel** des Clubs (`secrets.apiKey`): liegt verschlüsselt in `tenant_plugin.secrets_enc`.
+  Beim Speichern ändern sich nur die ausgefüllten Felder.
+- **Verbindung testen** ruft `/comanda/redeemable` mit einer zufälligen Mitglieds-ID: `404` heisst,
+  Adresse und Schlüssel stimmen.
+- **Comanda-Schlüssel** für den Club (`POST /v1/coupons`): ein Integrationsschlüssel (`cmda_…`) mit
+  dem Scope `coupons:create` und dem Plugin `club100`. Comanda speichert nur seinen SHA-256 in
+  `integration_key` und zeigt ihn einmal an. Zum Wechseln einen zweiten anlegen, den Club umstellen,
+  dann den alten widerrufen.
+
+## Rabatte kommen immer von einem Gutschein
+
+Jeder Rabatt auf einer Bestellung stammt von einem Gutschein (`coupon`): von einem Admin, vom Club für
+einen Shop-Link oder von der Buchung an der Kasse. Die Bestellzeile behält ihren Preis und trägt
+`discounted_units`, `discount_cents` und `coupon_id`; der Bestellbetrag sinkt um den Rabatt. Ein
+Gutschein für Produkte (`scope = items`) rabattiert die teuersten Einheiten zuerst; gratis heisst
+100 %. Quittung, Verkaufsexport, Kassenbetrag und Rückerstattungen lesen diese Felder.
+
+## An der Kasse
+
+1. Die Kasse legt beim Bezahlen die Bestellung an (`pending`). Unter «Gratis» öffnet «100er Club»
+   die Kamera; die Nummer unter dem QR-Code geht auch von Hand.
+2. `POST /v1/plugins/club100/redeemable` mit Mitglied und Bestellung: Comanda baut den Warenkorb aus
+   den Bestellzeilen, fragt den Club (`/comanda/redeemable`) und zeigt Name, Gratis-Produkte, Rabatt
+   und Restbetrag.
+3. «Gratis buchen» ruft `POST /v1/plugins/club100/orders/{orderId}/booking`. Comanda schreibt zuerst
+   eine Buchung im Zustand `booking` in einer eigenen Transaktion, bucht dann beim Club
+   (`/comanda/redeem`, ein zweiter Versuch im selben 5-Sekunden-Budget), legt einen Gutschein an und
+   setzt den Rabatt auf die Zeilen. Zurück kommt der Betrag, den die Kasse einzieht.
+4. Bezahlt wird normal (bar, Karte, TWINT). Ist nichts mehr zu zahlen, schliesst `gratis_plugin` ohne
+   Plugin-Feld die Bestellung ab.
+
+«Entfernen» (`DELETE …/booking`) nimmt den Rabatt wieder weg und gibt das Guthaben zurück. Lehnt der
+Club ab, sieht die Kasse den Grund; antwortet er nicht, bietet sie «Nochmals versuchen» oder zahlt
+ohne 100er Club.
+
+## Im Shop
+
+Der Club legt den Gutschein an, wenn ein Mitglied in seiner App auf «Gratis» tippt, und hält dabei
+nichts zurück.
+
+- **Anlegen:** `POST /v1/coupons` mit dem Comanda-Schlüssel, `reference` und `memberId`. Dieselbe
+  `reference` zweimal ist ein Gutschein; höchstens 10 Stück; nur Produkte, die der Shop gerade
+  verkauft. Gültig 5 Minuten bis 24 Stunden, Vorgabe 30. Ein Gebrauch.
+- **Link:** `/coupon/{code}` legt die Produkte in den Warenkorb und merkt sich den Gutschein bis zur
+  Zahlung.
+- **Bestellen:** `POST /v1/orders` mit `couponCode`. Der Server plant den Rabatt, bucht über das Plugin
+  beim Club (`/comanda/redeem` mit `coupon_reference`) und setzt den Rabatt. Lehnt der Club ab, gibt es
+  keine Bestellung; der Shop bietet «Ohne 100er Club bezahlen».
+- **Danach:** Die Bestellung ist eine normale 100er-Club-Buchung. Eine gelöschte, unbezahlte Bestellung
+  gibt den Gutschein frei (`coupon_use` fällt mit ihr weg).
+
+## Guthaben zurück
+
+Comanda schickt `PUT /comanda/refunds`, sobald Guthaben zurückgeht:
+
+- **Rückerstattung oder Storno** (`RefundHook`, vor jeder Geldbewegung): pro Produkt der Gesamtstand
+  der zurückgegebenen Gratis-Einheiten. Zuerst gehen die bezahlten Einheiten einer Zeile zurück, erst
+  danach die rabattierten, zu ihrem Preis nach Rabatt.
+- **Entfernt oder nie bezahlt:** Eine Buchung, deren Bestellung nach zehn Minuten weg oder storniert
+  ist, gibt die ganze Bestellung zurück; eine bezahlte wird `paid`.
+- **Keine Antwort oder nie fertig:** Der Club hat die Buchung vielleicht trotzdem gespeichert; Comanda
+  gibt sie vorsorglich zurück.
+
+Ein Hintergrundjob sendet alle 30 Sekunden, was offen ist, bis zu 100 Bestellungen pro Anfrage und pro
+Tenant, ohne Zeilen zu sperren, und wiederholt mit wachsenden Pausen (1 Minute bis 6 Stunden), bis der
+Club mit 200 antwortet. Ein `400` oder `401` wird nicht wiederholt, sondern geloggt und erst nach einem
+Tag wieder versucht.

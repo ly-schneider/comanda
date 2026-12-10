@@ -339,6 +339,7 @@ func toAPIRefundView(v *service.RefundView) generated.RefundView {
 			Title:               l.Line.Title,
 			UnitPriceCents:      l.Line.UnitPriceCents,
 			RefundableUnitCents: l.RefundableUnitCents,
+			RefundableCents:     &l.RefundableCents,
 			BoughtQuantity:      l.BoughtQuantity,
 			RefundedQuantity:    l.RefundedQuantity,
 			RefundableQuantity:  l.RefundableQty,

@@ -42,7 +42,11 @@ Order:
     totalCents:
       type: integer
       format: int64
-      description: Total in cents (CHF)
+      description: Total in cents (CHF), after discounts, deposits included
+    discountCents:
+      type: integer
+      format: int64
+      description: Sum of all line discounts
     status:
       $ref: "#/OrderStatus"
     origin:
@@ -106,6 +110,21 @@ OrderLine:
     unitPriceCents:
       type: integer
       format: int64
+      description: Price per unit before any discount.
+    discountedUnits:
+      type: integer
+      description: Units of this line a coupon discounts. Refunds return the paid units first.
+    discountCents:
+      type: integer
+      format: int64
+      description: Total discount on this line (discountedUnits × the per-unit discount).
+    couponId:
+      type: string
+      nullable: true
+    couponLabel:
+      type: string
+      nullable: true
+      description: The coupon's label, e.g. "100er Club", for receipts and the basket.
     refundedQuantity:
       type: integer
       description: Units of this line refunded/returned so far. Present only when > 0.
@@ -225,6 +244,13 @@ OrderCreate:
       type: string
       format: email
       description: Customer email for order notifications (optional if authenticated)
+    couponCode:
+      type: string
+      maxLength: 40
+      description: >-
+        The code from a coupon's link. Its products are priced at 0, up to the
+        coupon's quantities; an open coupon is held by this order until it is
+        paid or given up.
 
 OrderStatusUpdate:
   type: object

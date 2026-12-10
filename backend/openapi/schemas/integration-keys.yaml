@@ -1,0 +1,78 @@
+IntegrationKeyScope:
+  type: string
+  enum: [coupons:create]
+  description: What the key may do. `coupons:create` allows `POST /v1/coupons`.
+
+IntegrationKey:
+  type: object
+  required: [id, name, prefix, scope, createdAt]
+  properties:
+    id:
+      type: string
+    name:
+      type: string
+    prefix:
+      type: string
+      description: The key's first characters, to tell keys apart.
+    scope:
+      $ref: "#/IntegrationKeyScope"
+    plugin:
+      type: string
+      nullable: true
+      description: The plugin the key acts for. Coupons it creates have this issuer.
+    createdAt:
+      type: string
+      format: date-time
+    lastUsedAt:
+      type: string
+      format: date-time
+      nullable: true
+    revokedAt:
+      type: string
+      format: date-time
+      nullable: true
+
+IntegrationKeyList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: "#/IntegrationKey"
+
+IntegrationKeyCreate:
+  type: object
+  required: [name, scope]
+  properties:
+    name:
+      type: string
+      minLength: 1
+      maxLength: 60
+    scope:
+      $ref: "#/IntegrationKeyScope"
+    plugin:
+      type: string
+      maxLength: 40
+      description: Registered plugin key the integration belongs to.
+
+IntegrationKeyCreated:
+  type: object
+  required: [key, integrationKey]
+  properties:
+    key:
+      type: string
+      description: The full key. Shown once; Comanda keeps only its hash.
+    integrationKey:
+      $ref: "#/IntegrationKey"
+
+PluginConnectionTest:
+  type: object
+  required: [result, message]
+  properties:
+    result:
+      type: string
+      enum: [ok, wrong_key, unreachable, unexpected, not_configured]
+    message:
+      type: string
+      description: German text for the platform admin.

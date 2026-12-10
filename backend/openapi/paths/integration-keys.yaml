@@ -1,0 +1,83 @@
+collection:
+  parameters:
+    - name: tenantId
+      in: path
+      required: true
+      schema:
+        type: string
+  get:
+    tags: [Platform]
+    summary: List a tenant's integration keys
+    description: Platform-admin only. Revoked keys stay listed. Key values are never returned.
+    operationId: listIntegrationKeys
+    security:
+      - sessionAuth: []
+    responses:
+      "200":
+        description: Keys, newest first.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/integration-keys.yaml#/IntegrationKeyList"
+  post:
+    tags: [Platform]
+    summary: Create an integration key
+    description: >-
+      Platform-admin only. Mints a key (`cmda_…`) for an outside system and
+      returns it once. Comanda stores only its SHA-256 hash. To rotate, create
+      a second key, switch the system over, then revoke the old one.
+    operationId: createIntegrationKey
+    security:
+      - sessionAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/integration-keys.yaml#/IntegrationKeyCreate"
+    responses:
+      "201":
+        description: Created. `key` is shown only in this response.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/integration-keys.yaml#/IntegrationKeyCreated"
+      "400":
+        description: Invalid name, scope or plugin.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"
+
+revoke:
+  parameters:
+    - name: tenantId
+      in: path
+      required: true
+      schema:
+        type: string
+    - name: keyId
+      in: path
+      required: true
+      schema:
+        type: string
+  post:
+    tags: [Platform]
+    summary: Revoke an integration key
+    description: Platform-admin only. The key stops working at once. Revoking twice is harmless.
+    operationId: revokeIntegrationKey
+    security:
+      - sessionAuth: []
+    responses:
+      "200":
+        description: Revoked.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/integration-keys.yaml#/IntegrationKey"
+      "404":
+        description: No such key.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"

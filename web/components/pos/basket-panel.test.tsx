@@ -24,7 +24,13 @@ const h = vi.hoisted(() => {
     clearCart: vi.fn(),
     updateQuantity: vi.fn(),
     removeFromCart: vi.fn(),
-    discount: { pluginKey: "club100", label: "100 Club · Testperson", amountCents: 350, paymentData: { p: 1 } },
+    discount: {
+      pluginKey: "club100",
+      label: "100er Club",
+      discountCents: 350,
+      totalCents: 0,
+      remove: vi.fn(() => Promise.resolve(350)),
+    },
   }
 })
 
@@ -79,7 +85,8 @@ function renderPanel(overrides?: {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
-  h.discount.amountCents = 350
+  h.discount.discountCents = 350
+  h.discount.totalCents = 0
 })
 
 async function openGratisDialog() {
@@ -89,7 +96,7 @@ async function openGratisDialog() {
 }
 
 describe("BasketPanel plugin discount from the Gratis dialog", () => {
-  it("comps the order as gratis_plugin when the discount covers the basket", async () => {
+  it("settles the order without a plugin when the server says nothing is left to pay", async () => {
     const { submitOrder } = renderPanel()
 
     await openGratisDialog()
@@ -98,18 +105,21 @@ describe("BasketPanel plugin discount from the Gratis dialog", () => {
     const call = submitOrder.mock.calls[0]!
     expect(call[1]).toBe(0)
     expect(call[2]).toBe("gratis_plugin")
-    expect(call[6]).toEqual({ key: "club100", data: { p: 1 } })
+    expect(call[6]).toBeUndefined()
     expect(call[7]).toMatchObject({ serverId: "o1" })
+    const receipt = call[3] as { items: Array<{ title: string; unitPriceCents: number }> }
+    expect(receipt.items).toContainEqual(expect.objectContaining({ title: "100er Club", unitPriceCents: -350 }))
   })
 
-  it("returns to the tender grid and attaches the payload when a remainder is left", async () => {
+  it("charges the server's total when a remainder is left", async () => {
     const { submitOrder } = renderPanel()
-    h.discount.amountCents = 100
+    h.discount.discountCents = 100
+    h.discount.totalCents = 250
 
     await openGratisDialog()
 
     // Once in the basket summary, once in the tender dialog.
-    expect(await screen.findAllByText("100 Club · Testperson")).toHaveLength(2)
+    expect(await screen.findAllByText("100er Club")).toHaveLength(2)
     expect(submitOrder).not.toHaveBeenCalled()
 
     fireEvent.click(await screen.findByRole("button", { name: "Mit TWINT bezahlen" }))
@@ -117,8 +127,27 @@ describe("BasketPanel plugin discount from the Gratis dialog", () => {
 
     await waitFor(() => expect(submitOrder).toHaveBeenCalledTimes(1))
     const call = submitOrder.mock.calls[0]!
+    expect(call[1]).toBe(250)
     expect(call[2]).toBe("twint")
-    expect(call[6]).toEqual({ key: "club100", data: { p: 1 } })
+    expect(call[6]).toBeUndefined()
+  })
+
+  it("takes the discount off on the server and charges the full total again", async () => {
+    const { submitOrder } = renderPanel()
+    h.discount.discountCents = 100
+    h.discount.totalCents = 250
+
+    await openGratisDialog()
+    fireEvent.click(await screen.findByRole("button", { name: "Entfernen" }))
+
+    await waitFor(() => expect(h.discount.remove).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByText("100er Club")).not.toBeInTheDocument())
+
+    fireEvent.click(await screen.findByRole("button", { name: "Mit TWINT bezahlen" }))
+    fireEvent.click(screen.getByRole("button", { name: "TWINT-Zahlung abschliessen" }))
+
+    await waitFor(() => expect(submitOrder).toHaveBeenCalledTimes(1))
+    expect(submitOrder.mock.calls[0]![1]).toBe(350)
   })
 })
 

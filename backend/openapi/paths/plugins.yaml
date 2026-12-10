@@ -103,3 +103,38 @@ tenant-item:
           application/json:
             schema:
               $ref: "../schemas/common.yaml#/Error"
+
+tenant-plugin-connection-test:
+  parameters:
+    - name: tenantId
+      in: path
+      required: true
+      schema:
+        type: string
+    - name: key
+      in: path
+      required: true
+      schema:
+        type: string
+  post:
+    tags: [Plugins]
+    summary: Test a plugin's connection to its outside system
+    description: >-
+      Platform-admin only. Asks the plugin to call its outside system once with
+      the stored settings and reports what happened. Changes nothing.
+    operationId: testTenantPluginConnection
+    security:
+      - sessionAuth: []
+    responses:
+      "200":
+        description: The result of the test call.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/integration-keys.yaml#/PluginConnectionTest"
+      "404":
+        description: No such plugin, or it has no connection to test.
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.yaml#/Error"

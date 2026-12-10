@@ -24,12 +24,11 @@ type ReceiptEmailData struct {
 }
 
 func formatCHF(cents int64) string {
-	whole := cents / 100
-	frac := cents % 100
-	if frac < 0 {
-		frac = -frac
+	sign := ""
+	if cents < 0 {
+		sign, cents = "-", -cents
 	}
-	return fmt.Sprintf("CHF %d.%02d", whole, frac)
+	return fmt.Sprintf("CHF %s%d.%02d", sign, cents/100, cents%100)
 }
 
 func formatOrderDate(t time.Time) string {
@@ -71,7 +70,7 @@ func renderReceiptHTML(ctx context.Context, b emailBranding, data ReceiptEmailDa
 		children := make([]receiptChildView, 0, len(it.Children))
 		for _, c := range it.Children {
 			cv := receiptChildView{Label: html.EscapeString(c.Title)}
-			if c.Cents > 0 {
+			if c.Cents != 0 {
 				cv.Price = formatCHF(c.Cents * int64(c.Quantity))
 			}
 			children = append(children, cv)

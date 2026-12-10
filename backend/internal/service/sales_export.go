@@ -452,7 +452,8 @@ func (a *salesAggregator) flattenOrder(o *ent.Order, refunds orderRefunds, metho
 
 		deposit, depositRefund := depositOf(children[line.ID], refunds)
 		refunded := refunds.byLine[line.ID]
-		gross := line.UnitPriceCents * int64(line.Quantity)
+		// What the guest paid for the line: a coupon's discount is not revenue.
+		gross := line.UnitPriceCents*int64(line.Quantity) - line.DiscountCents
 
 		components := componentsOf(children[line.ID])
 		if line.LineType != orderline.LineTypeBundle || len(components) == 0 {

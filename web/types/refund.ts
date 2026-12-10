@@ -97,6 +97,8 @@ export interface RefundViewLine {
   unitPriceCents: Cents
   // zero on a comped order, which collected nothing
   refundableUnitCents: Cents
+  /** What refunding 1, 2, … more units pays back; a coupon's paid units come back first. */
+  refundableCents?: Cents[]
   boughtQuantity: number
   refundedQuantity: number
   refundableQuantity: number

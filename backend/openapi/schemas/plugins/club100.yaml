@@ -1,61 +1,85 @@
-Club100Person:
+Club100ProductQuantity:
   type: object
-  required: [id, firstName, lastName, remaining, max]
+  required: [productId, quantity]
   properties:
-    id:
+    productId:
       type: string
-      description: Elvanto person ID
-    firstName:
+    name:
       type: string
-    lastName:
-      type: string
-    remaining:
+      description: Product name as shown at the POS. For the club's logs only.
+    quantity:
       type: integer
-      description: Remaining free redemptions today
-    max:
-      type: integer
-      description: Maximum free redemptions per day
+      minimum: 1
 
-Club100PersonList:
+Club100RedeemableRequest:
   type: object
-  required: [items]
+  required: [memberId, orderId]
   properties:
-    items:
+    memberId:
+      type: string
+      maxLength: 64
+      description: The text inside the member's QR code, exactly as scanned.
+    orderId:
+      type: string
+      description: The pending POS order being paid. Its lines are the basket the club checks.
+
+Club100Redeemable:
+  type: object
+  required: [memberId, displayName, products, discountCents, totalCents]
+  properties:
+    memberId:
+      type: string
+    displayName:
+      type: string
+      description: Name the cashier sees, to check it's the right person.
+    products:
       type: array
+      description: Only what is free for this member, with the quantity the club allows.
       items:
-        $ref: "#/Club100Person"
+        $ref: "#/Club100ProductQuantity"
+    discountCents:
+      type: integer
+      description: What booking these products would take off the order.
+    totalCents:
+      type: integer
+      description: The order total after that discount, deposits included.
 
-Club100Remaining:
+Club100BookingRequest:
   type: object
-  required: [elvantoPersonId, remaining, max]
+  required: [memberId, products]
   properties:
-    elvantoPersonId:
+    memberId:
       type: string
-    remaining:
-      type: integer
-    max:
-      type: integer
-
-Club100Settings:
-  type: object
-  required: [freeProductIds, maxRedemptions]
-  properties:
-    freeProductIds:
+      maxLength: 64
+    products:
       type: array
+      minItems: 1
+      maxItems: 100
+      description: The products from the check, as the club returned them.
       items:
-        type: string
-      description: Product IDs redeemable for free by 100 Club members
-    maxRedemptions:
-      type: integer
-      description: Maximum free redemptions per member per day
+        $ref: "#/Club100ProductQuantity"
 
-Club100SettingsUpdate:
+Club100Booking:
   type: object
+  required: [orderId, label, discountCents, totalCents]
   properties:
-    freeProductIds:
-      type: array
-      items:
-        type: string
-    maxRedemptions:
+    orderId:
+      type: string
+    label:
+      type: string
+      description: Shown next to the discount on the basket and the receipt.
+    discountCents:
       type: integer
-      minimum: 0
+    totalCents:
+      type: integer
+      description: The order total to charge now, deposits included. Zero means nothing is left to pay.
+
+Club100BookingRemoved:
+  type: object
+  required: [orderId, totalCents]
+  properties:
+    orderId:
+      type: string
+    totalCents:
+      type: integer
+      description: The order total without the 100er Club discount.
