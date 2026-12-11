@@ -203,7 +203,7 @@ jobs:
         with:
           cache-suffix: integration
       - uses: ./.github/actions/generate-backend
-      - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
+      - uses: ariga/setup-atlas@faac62728ba43fdb33f8a304971906342cc5b724 # v0.7
       # Same two roles as production: migrations run as the owner, tests use the row-level security role.
       - name: Create the database roles
         working-directory: backend
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ariga/setup-atlas@c2de7bd12ab9f9a143ae5a6280b5b416c7c43021 # v0.6
+      - uses: ariga/setup-atlas@faac62728ba43fdb33f8a304971906342cc5b724 # v0.7
       - name: Check migration checksums
         working-directory: backend
         run: atlas migrate validate --dir "file://db/migrations"
