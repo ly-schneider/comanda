@@ -1,3 +1,5 @@
+import { hasVariants } from "@/lib/variants"
+import type { ProductDTO } from "@/types"
 import type { CartItem } from "@/types/cart"
 
 // The coupon the guest opened from its link, kept for this tab until the order
@@ -58,4 +60,25 @@ export function estimateCouponDiscountCents(items: CartItem[], coupon: ActiveCou
     }
   }
   return discount
+}
+
+// Menus and products with variants can't go into the basket from the coupon
+// link, because the guest still picks the choices.
+export function needsChoice(product: Pick<ProductDTO, "type" | "variants">): boolean {
+  return product.type !== "simple" || hasVariants(product)
+}
+
+// The coupon's products that need a choice and aren't in the basket yet.
+export function couponChoicesLeft(
+  coupon: ActiveCoupon | null,
+  products: Pick<ProductDTO, "id" | "type" | "variants">[],
+  inCart: (productId: string) => number
+): string[] {
+  if (!coupon) return []
+  return coupon.items
+    .filter(({ productId, quantity }) => {
+      const product = products.find((p) => p.id === productId)
+      return product !== undefined && needsChoice(product) && inCart(productId) < quantity
+    })
+    .map(({ productId }) => productId)
 }

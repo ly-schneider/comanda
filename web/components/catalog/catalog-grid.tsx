@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { CartButtons } from "@/components/cart/cart-buttons"
 import { ProductConfigurationModal } from "@/components/cart/product-configuration-modal"
 import { VariantPickerModal } from "@/components/cart/variant-picker-modal"
@@ -9,6 +9,7 @@ import { CategoryFilter } from "@/components/catalog/category-filter"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { useCart } from "@/contexts/cart-context"
 import { categoryOrderMap, compareByCategory } from "@/lib/categories"
+import { type ActiveCoupon, couponChoicesLeft, loadCoupon } from "@/lib/coupon-storage"
 import { formatChf } from "@/lib/utils"
 import { hasVariants } from "@/lib/variants"
 import { CategoryDTO, ListResponse, ProductDTO } from "@/types"
@@ -22,10 +23,18 @@ export function CatalogGrid({
 }) {
   const [activeCat, setActiveCat] = useState<string>("all")
   const [activeSub, setActiveSub] = useState<string>("all")
+  const [coupon, setCoupon] = useState<ActiveCoupon | null>(null)
+  const { getTotalProductQuantity } = useCart()
+
+  useEffect(() => {
+    setCoupon(loadCoupon())
+  }, [])
 
   const order = useMemo(() => categoryOrderMap(categories), [categories])
 
   const activeItems = products.items.filter((it) => it.isActive !== false)
+  const choicesLeft = couponChoicesLeft(coupon, activeItems, getTotalProductQuantity)
+  const choiceNames = choicesLeft.map((id) => activeItems.find((p) => p.id === id)?.name).filter(Boolean)
 
   const sortedProducts = [...activeItems].sort((a, b) => {
     const byCat = compareByCategory(order, a.category?.id, b.category?.id)
@@ -55,12 +64,25 @@ export function CatalogGrid({
         />
       )}
 
+      {coupon && choiceNames.length > 0 && (
+        <p className="rounded-[11px] bg-amber-100 px-4 py-3 text-sm text-amber-950">
+          Gutschein «{coupon.label}»: Wähl noch {choiceNames.join(", ")} aus, gratis ist es trotzdem. Danach geht es zur
+          Kasse.
+        </p>
+      )}
+
       {filtered.length === 0 ? (
         <p className="text-muted-foreground py-10 text-center text-sm">Keine Produkte in dieser Kategorie.</p>
       ) : (
         <div className="xs:grid-cols-2 grid grid-cols-1 gap-3 md:gap-5 lg:grid-cols-3 xl:grid-cols-4">
           {filtered.map((product, index) => (
-            <CatalogProductCard key={product.id} product={product} priority={index < 4} />
+            <CatalogProductCard
+              key={product.id}
+              product={product}
+              priority={index < 4}
+              free={choicesLeft.includes(product.id)}
+              openOnLoad={choicesLeft[0] === product.id}
+            />
           ))}
         </div>
       )}
@@ -68,7 +90,17 @@ export function CatalogGrid({
   )
 }
 
-function CatalogProductCard({ product, priority = false }: { product: ProductDTO; priority?: boolean }) {
+function CatalogProductCard({
+  product,
+  priority = false,
+  free = false,
+  openOnLoad = false,
+}: {
+  product: ProductDTO
+  priority?: boolean
+  free?: boolean
+  openOnLoad?: boolean
+}) {
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false)
   const [isVariantPickerOpen, setIsVariantPickerOpen] = useState(false)
   const [descriptionExpanded, setDescriptionExpanded] = useState(false)
@@ -88,6 +120,14 @@ function CatalogProductCard({ product, priority = false }: { product: ProductDTO
   const handleConfigureProduct = () => {
     setIsConfigModalOpen(true)
   }
+
+  const openedOnLoad = useRef(false)
+  useEffect(() => {
+    if (!openOnLoad || openedOnLoad.current || disabled) return
+    openedOnLoad.current = true
+    if (isBundle) setIsConfigModalOpen(true)
+    else if (productHasVariants) setIsVariantPickerOpen(true)
+  }, [openOnLoad, disabled, isBundle, productHasVariants])
 
   const handleCardActivate = () => {
     if (disabled || reachedMax) return
@@ -135,6 +175,11 @@ function CatalogProductCard({ product, priority = false }: { product: ProductDTO
               />
             ) : (
               <div className="absolute inset-0 flex items-center justify-center text-zinc-500">Kein Bild</div>
+            )}
+            {free && isAvailable && isActive && (
+              <div className="absolute top-1 right-2 z-10">
+                <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">Gratis</span>
+              </div>
             )}
             {!isAvailable && (
               <div className="absolute inset-0 z-10 grid place-items-center rounded-[11px] bg-black/55">

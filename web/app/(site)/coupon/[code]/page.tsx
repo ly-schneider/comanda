@@ -6,10 +6,11 @@ import { Button } from "@/components/ui/button"
 import { useCart } from "@/contexts/cart-context"
 import { getCouponByCode } from "@/lib/api/coupons"
 import { listProducts } from "@/lib/api/products"
-import { saveCoupon } from "@/lib/coupon-storage"
+import { couponChoicesLeft, needsChoice, saveCoupon } from "@/lib/coupon-storage"
 
 // A coupon's link: put its free products in the basket and go to checkout.
-// The guest can add paid products before paying.
+// Menus and products with variants are picked in the shop first, which opens
+// the choice for them. The guest can add paid products before paying.
 export default function CouponPage() {
   const { code } = useParams<{ code: string }>()
   const router = useRouter()
@@ -31,19 +32,19 @@ export default function CouponPage() {
         const { items: products } = await listProducts({ visible: true })
         for (const item of coupon.items) {
           const product = products.find((p) => p.id === item.productId)
-          // Products with choices (variants, menus) are picked in the shop.
-          if (!product || product.type !== "simple" || (product.variants?.length ?? 0) > 0) continue
+          if (!product || needsChoice(product)) continue
           const missing = item.quantity - getTotalProductQuantity(product.id)
           for (let i = 0; i < missing; i++) addToCart(product)
         }
-        saveCoupon({
+        const active = {
           code,
           label: coupon.label,
           percent: coupon.percent,
           expiresAt: coupon.expiresAt,
           items: coupon.items.map(({ productId, quantity }) => ({ productId, quantity })),
-        })
-        router.replace("/checkout")
+        }
+        saveCoupon(active)
+        router.replace(couponChoicesLeft(active, products, getTotalProductQuantity).length > 0 ? "/" : "/checkout")
       } catch {
         setMessage("Diesen Gratis-Link gibt es nicht.")
       }
