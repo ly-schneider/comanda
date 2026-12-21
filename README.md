@@ -177,5 +177,5 @@ You can always read the code, change it and run it to develop, test or try it ou
 <br>
 
 <p align="center">
-  <sub>Built by Levyn Schneider in Mühlethurnen, Switzerland. The long version is on the <a href="https://www.leys.ch/blog">blog</a>.</sub>
+  <sub>Built by Levyn Schneider in Bern, Switzerland. The long version is on the <a href="https://www.leys.ch/blog">blog</a>.</sub>
 </p>
